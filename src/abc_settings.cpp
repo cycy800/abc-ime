@@ -332,11 +332,11 @@ const COLORREF kTabText    = RGB(0x33, 0x33, 0x33);
 const COLORREF kHeaderBg   = RGB(0xF7, 0xF9, 0xFC);
 const COLORREF kHeaderLine = RGB(0xE4, 0xEA, 0xF2);
 
-const wchar_t* kTabNames[5] = { L"常用", L"按键", L"外观", L"词库", L"高级" };
+const wchar_t* kTabNames[6] = { L"常用", L"按键", L"外观", L"词库", L"高级", L"关于" };
 
 HWND  s_hwnd  = nullptr;          // 主窗
 volatile LONG s_openState = 0;    // 0=未打开/已关闭 1=创建中 2=已打开（单实例）
-HWND  s_pages[5] = {};            // 每页容器
+HWND  s_pages[6] = {};            // 每页容器
 int   s_cur   = 0;
 HFONT s_font  = nullptr;
 HFONT s_fontB = nullptr;
@@ -377,7 +377,7 @@ HWND MkCombo(HWND parent, int id, int x, int y, int w)
 // 不能只查当前页（否则非当前页控件取不到，会被当作 false 清零）。
 HWND FindPageControl(int id)
 {
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         if (HWND c = GetDlgItem(s_pages[i], id)) return c;
     }
     return nullptr;
@@ -623,8 +623,24 @@ void BuildPage(HWND parent, int page)
         MkCtrl(parent, L"BUTTON", L"输出诊断日志（%TEMP%\\AbcIme\\ime.log，排查输入问题用）",
                BS_AUTOCHECKBOX, ID_AD_LOG, X0, 208, 520, 22);
         break;
+    case 5:  // 关于
+        MkGroup(parent, L"关于", X0, 14, 300);
+        MkCtrl(parent, L"STATIC",
+               L"这个软件致敬原智能 ABC 的作者，北京大学教授朱守涛先生。\n"
+               L"\n"
+               L"我是为了方便五十岁以上的老同志，仍然需要使用电脑，\n"
+               L"他们习惯了智能 ABC 输入法，设计了这个软件。\n"
+               L"\n"
+               L"软件使用了一些智能 ABC 的界面、输入方式和逻辑，并且扩充了用户词库，\n"
+               L"也借鉴了其他输入法的一些优点。\n"
+               L"\n"
+               L"软件允许私人使用，不得作为商业用途。",
+               0, 0, X0, 44, 560, 210);
+        MkCtrl(parent, L"STATIC", L"作者：石头", 0, 0, X0, 276, 200, 22);
+        MkCtrl(parent, L"STATIC", L"2026年12月9日", 0, 0, X0, 304, 240, 22);
+        break;
     default:
-        break;   // 0-4 五页全覆盖，default 仅为 -Wswitch-default 兜底
+        break;   // 0-5 六页全覆盖，default 仅为 -Wswitch-default 兜底
     }
 }
 
@@ -665,9 +681,9 @@ void LoadPageValues(int page)
 
 void SwitchPage(int page)
 {
-    if (page < 0 || page > 4 || page == s_cur) return;
+    if (page < 0 || page > 5 || page == s_cur) return;
     s_cur = page;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 6; ++i)
         ShowWindow(s_pages[i], i == s_cur ? SW_SHOW : SW_HIDE);
     if (s_cur == 3) RefreshStats();
     InvalidateRect(s_hwnd, nullptr, TRUE);
@@ -731,7 +747,7 @@ LRESULT CALLBACK SetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DeleteObject(pen);
         HFONT old = (HFONT)SelectObject(hdc, s_font);
         SetBkMode(hdc, TRANSPARENT);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             const int tx = 14 + i * kTabW;
             RECT tr = { tx, 0, tx + kTabW, kTabH };
             if (i == s_cur) {
@@ -755,7 +771,7 @@ LRESULT CALLBACK SetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         const POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
         if (pt.y < kTabH) {
             const int page = ((pt.x - 14) >= 0) ? (pt.x - 14) / kTabW : -1;
-            if (page >= 0 && page <= 4) SwitchPage(page);
+            if (page >= 0 && page <= 5) SwitchPage(page);
         }
         return 0;
     }
@@ -800,7 +816,7 @@ LRESULT CALLBACK SetWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);            // 销毁并让线程退出；下次打开重建
         return 0;
     case WM_DESTROY: {
-        for (int i = 0; i < 5; ++i) s_pages[i] = nullptr;
+        for (int i = 0; i < 6; ++i) s_pages[i] = nullptr;
         s_hwnd = nullptr;
         // 每开一次窗口创建 2 个字体，不释放会持续泄漏 GDI 句柄
         if (s_font)  { DeleteObject(s_font);  s_font  = nullptr; }
@@ -856,7 +872,7 @@ void BuildPages()
         pageClassRegistered = true;
     }
     const int pH = kSetH - kTabH;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         if (s_pages[i] != nullptr) continue;
         s_pages[i] = CreateWindowExW(0, L"AbcSettingsPage", L"",
                                      WS_CHILD | WS_CLIPCHILDREN,

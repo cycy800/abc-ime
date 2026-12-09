@@ -1906,8 +1906,38 @@ HRESULT CTextService::DoInsertText(TfEditCookie ec, ITfContext* pic, const std::
             ITfRange* pRange = nullptr;
             HRESULT hr = pias->InsertTextAtSelection(ec, flags[i], text.c_str(),
                                                      (LONG)text.size(), &pRange);
+            if (SUCCEEDED(hr)) {
+                // 关键修复（全角数字/标点/字母光标不前移）：InsertTextAtSelection 只
+                // 把文本写进选区，不保证把文档光标推进到文本末尾。若不手动 SetSelection，
+                // 后续输入的字会插到刚写入字符的前面（症状：全角数字后光标不动、
+                // 后输入的文字排在前面）。与下方 fallback 路径保持一致的收尾方式。
+                if (pRange) {
+                    // flags=0 时 pRange 指向刚插入的文本段，折叠到末尾即插入终点。
+                    pRange->Collapse(ec, TF_ANCHOR_END);
+                    TF_SELECTION sel = {};
+                    sel.range = pRange;
+                    sel.style.ase = TF_AE_NONE;
+                    sel.style.fInterimChar = FALSE;
+                    pic->SetSelection(ec, 1, &sel);
+                    pRange->Release();
+                } else {
+                    // NOQUERY 或宿主不返回 range：重取当前选区并折叠到末尾，
+                    // 至少把光标钉在插入点，避免停在更前面。
+                    TF_SELECTION sel = {};
+                    ULONG fetched = 0;
+                    if (SUCCEEDED(pic->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &fetched))
+                        && sel.range) {
+                        sel.range->Collapse(ec, TF_ANCHOR_END);
+                        sel.style.ase = TF_AE_NONE;
+                        sel.style.fInterimChar = FALSE;
+                        pic->SetSelection(ec, 1, &sel);
+                        sel.range->Release();
+                    }
+                }
+                pias->Release();
+                return S_OK;
+            }
             if (pRange) pRange->Release();
-            if (SUCCEEDED(hr)) { pias->Release(); return S_OK; }
         }
         pias->Release();
     }
