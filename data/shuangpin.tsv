@@ -1,0 +1,49 @@
+﻿# 智能ABC双打（双拼）键位表 · 数据文件
+# 引擎启动时读此表（缺失/读失败 -> 回退代码内置表，口径一致）。
+# 爸爸核对真机后可直接改本文件，无需重编译。
+#
+# 基准：南京大学双拼A版（maths.nju.edu.cn，单源自洽"声母本位+韵母本位"布局），
+#       与 shuangpin.xyz / inputking / 搜狗智能ABC条目 交叉核对。
+# 列：类型<TAB>键<TAB>拼音（同键多读用 / 分隔，引擎取第一读；ü 一律用 v，与词库 pinyin.tsv 一致）
+#   类型 ini = 声母键（每字奇数位/第1键）；类型 fin = 韵母键（每字偶数位/第2键）
+# 规则：普通声母/韵母=同名按键（引擎默认，无需列出）；
+#   特殊声母 zh=A ch=E sh=V；零声母先按 o（o 默认空声母）再按该韵母键。
+#   例：吃chi=e i；事shi=v i；吴wu=w u；多duo=d o；略lve=l m；吕lv=l v；女nv=n v；欧ou=o b；爱ai=o l。
+# 注意：sh 占 V 键，双打模式下「v+区号」输 GB2312 符号不可用（原文印证）。
+
+# ===== 特殊声母键（ini）：仅列与同名不同的，普通声母引擎默认同名 =====
+ini	A	zh
+ini	E	ch
+ini	V	sh
+
+# ===== 韵母键（fin）：键 → 拼音（多读用 / 分隔，引擎取第一读；ü 系用 v 记音）=====
+# 单元音
+fin	a	a
+fin	o	uo/o
+fin	e	e
+fin	i	i
+fin	u	u
+fin	v	v
+# 复韵母
+fin	l	ai
+fin	q	ei
+fin	k	ao
+fin	b	ou
+fin	j	an
+fin	f	en
+fin	h	ang
+fin	g	eng
+fin	r	iu/er
+# i 系
+fin	d	ia/ua
+fin	x	ie
+fin	z	iao
+fin	w	ian
+fin	c	in/uai
+fin	t	iang/uang
+fin	y	ing
+fin	s	ong/iong
+# u 系
+fin	m	ui/ve
+fin	p	uan
+fin	n	un/vn

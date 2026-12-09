@@ -1,0 +1,31 @@
+# 二进制与编译产物
+*.dll
+*.exe
+*.res
+*.o
+*.obj
+*.a
+
+# 生成物（不入库）
+data/abc.idx
+build_index.exe
+*_result.txt
+selftest_run.log
+
+# 备份与杂文件
+*.bak-*
+*.bak
+PATH
+
+# 编辑器 / 工具缓存
+__pycache__/
+*.pyc
+.vs/
+.vscode/
+.idea/
+*.swp
+
+# 本机临时/诊断产物
+*.log
+*.tmp
+ime_test_input.html

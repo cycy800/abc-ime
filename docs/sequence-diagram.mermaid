@@ -1,0 +1,38 @@
+sequenceDiagram
+    participant OS as TSF/进程启动
+    participant TIP as CTextService
+    participant G as GlobalState g
+    participant E as Engine(abc_core)
+    participant IDX as abc.idx (映射/文件)
+    participant FS as data/*.tsv
+
+    Note over OS,TIP: 改动1+2：DLL 加载不再写日志、不再 load
+    OS->>TIP: DllMain(DLL_PROCESS_ATTACH)
+    TIP->>TIP: 仅设置 g.module/dllPath/临界区（删 272 行日志）
+    OS->>TIP: InitTsf()
+    TIP->>TIP: 注册 KeyEventSink（删 1737 行 EnsureEngine）
+
+    Note over TIP,E: 改动2：首次按键才触发
+    OS->>TIP: 首键 → AppendCode() (abc_tip.cpp:2468)
+    TIP->>G: EnsureEngine() → EnsureEngineStatic()
+    G->>E: load(data dir)
+
+    Note over E,IDX: 改动4：优先二进制索引
+    E->>FS: loadSmallTables(pinyin/strokes/phrase/rules/sentences/shuangpin)
+    FS-->>E: hz2py_/strokes_/phrasePy_/abbr2_/fuzzy_
+    E->>IDX: CreateFileMapping + MapViewOfFile → loadIndexView()
+    IDX-->>E: Header/指纹/字符串池/词条表/索引表
+    E->>E: verifySources() 校验 7 个源指纹
+    alt 校验通过
+        E->>E: rebuildFromIdx() 建 lex_/index_/charRank_/firstIndex_
+        E->>E: ++gen_（缓存失效）
+    else idx 缺失/版本不符/指纹不符/损坏
+        E->>FS: readTsv(words.tsv) + addLex(cs) + buildIndex(cs)
+        Note right of E: 改动3 路径 ~4s，行为与 idx 路径等价
+        E->>E: ++gen_
+    end
+    E->>E: rebuildPy2chars()
+    E-->>G: g.engineLoaded = true
+    G-->>TIP: true
+    TIP->>E: convert(code) → 候选
+    E-->>TIP: vector<Candidate>（两路径结果逐项一致）

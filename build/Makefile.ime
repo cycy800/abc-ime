@@ -1,0 +1,39 @@
+# Makefile.ime — 用全家共享绿色 MinGW 编译 x64 + x86 双 DLL（与 build_all.bat 等价）
+# 用法:
+#   make -f Makefile.ime            # 出 x64 abc_ime.dll + x86 abc_ime32.dll
+#   make -f Makefile.ime x64        # 只 x64
+#   make -f Makefile.ime x86        # 只 x86
+# 工具链默认指向 2026-11-13 工作区的共享绿色工具链，可用环境变量 TC64/TC32 覆盖。
+# 注意：本机无 make，实际走 build_all.bat（PowerShell 调 .bat）。此 Makefile 仅作
+#       命令记录 / CI 复用，命令与 build_ime.bat / build_ime32.bat 保持一致。
+TC64    ?= $(LOCALAPPDATA)/abc-build/mgw
+TC32    ?= $(LOCALAPPDATA)/abc-build/mgw32
+GXX64   := $(TC64)/bin/g++.exe
+LIB64   := $(TC64)/x86_64-w64-mingw32/lib
+GXX32   := $(TC32)/bin/i686-w64-mingw32-g++.exe
+LIB32   := $(TC32)/i686-w64-mingw32/lib
+
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra \
+            -finput-charset=UTF-8 -fexec-charset=UTF-8 \
+            -static -shared -I.
+LDLIBS   := -luuid -lole32 -loleaut32 -ladvapi32 \
+            -luser32 -lgdi32 -lshell32 -lshlwapi -lcomdlg32
+SRCS     := abc_core.cpp abc_tip.cpp abc_settings.cpp
+
+.PHONY: all x64 x86 clean
+
+all: x64 x86
+
+x64: abc_ime.dll
+x86: abc_ime32.dll
+
+abc_ime.dll: $(SRCS) abc_core.h abc_tip.h abc_settings.h abc_eat.h abc_ime.def
+	$(GXX64) $(CXXFLAGS) $(SRCS) abc_ime.def -o $@ -L$(LIB64) $(LDLIBS)
+	@echo [OK] $@
+
+abc_ime32.dll: $(SRCS) abc_core.h abc_tip.h abc_settings.h abc_eat.h abc_ime.def
+	$(GXX32) $(CXXFLAGS) $(SRCS) abc_ime.def -o $@ -L$(LIB32) $(LDLIBS)
+	@echo [OK] $@
+
+clean:
+	rm -f abc_ime.dll abc_ime32.dll

@@ -1,0 +1,110 @@
+classDiagram
+    class Engine {
+        -unordered_map~string,string~ py2hz_
+        -unordered_map~string,string~ hz2py_
+        -unordered_map~string,string~ strokes_
+        -unordered_map~string,string~ phrasePy_
+        -unordered_map~string,vector~string~~ hz2pyAlt_
+        -unordered_map~string,vector~string~~ phraseChars_
+        -unordered_set~string~ abbr2_
+        -unordered_map~string,vector~string~~ fuzzy_
+        -vector~Lex~ lex_
+        -unordered_map~string,vector~size_t~~ index_
+        -unordered_map~string,long long~ charRank_
+        -unordered_map~string,vector~size_t~~ firstIndex_
+        -unordered_map~string,vector~string~~ py2chars_
+        -recursive_mutex mu_
+        -unsigned long long gen_
+        +load(dir, err) bool
+        +convert(raw, opt) vector~Candidate~
+        -seed() void
+        -wordFull(w) string
+        -wordFull(w, cs) string
+        -abbrVariants(w) vector~string~
+        -abbrVariants(w, cs) vector~string~
+        -addLex(text, w, type) void
+        -buildIndex() void
+        +loadIndex(path, err) bool
+        +loadIndexView(base, size, err) bool
+        +saveIndex(path, err) bool
+        -verifySources(hdr, dir) bool
+        -rebuildFromIdx(...) void
+    }
+    class Lex {
+        +string text
+        +string full
+        +vector~string~ cs
+        +long long w
+        +int type
+    }
+    class IdxHeader {
+        +char magic[8]
+        +uint32_t version
+        +uint32_t headerSize
+        +uint32_t flags
+        +uint64_t totalFileSize
+        +uint64_t fileHash
+        +uint64_t srcOff
+        +uint32_t srcCount
+        +uint64_t strPoolOff
+        +uint64_t strPoolSize
+        +uint64_t lexOff
+        +uint64_t lexCount
+        +uint64_t idxKeyOff
+        +uint64_t idxKeyCount
+        +uint64_t idxValOff
+        +uint64_t idxValCount
+        +uint64_t rankOff
+        +uint64_t rankCount
+        +uint64_t firstKeyOff
+        +uint64_t firstKeyCount
+        +uint64_t firstValOff
+        +uint64_t firstValCount
+    }
+    class SrcFingerprint {
+        +char name[32]
+        +uint64_t srcSize
+        +uint64_t srcHash
+    }
+    class LexEntryOnDisk {
+        +uint32_t textOff
+        +uint32_t textLen
+        +uint32_t fullOff
+        +uint32_t fullLen
+        +int64_t w
+        +int32_t type
+        +uint32_t reserved
+    }
+    class IndexKeyOnDisk {
+        +uint32_t codeOff
+        +uint32_t codeLen
+        +uint32_t valOff
+        +uint32_t valCount
+    }
+    class GlobalState {
+        +HMODULE module
+        +wstring dllPath
+        +Engine engine
+        +bool engineLoaded
+        +atomic~bool~ engineLoading
+        +CRITICAL_SECTION cs
+    }
+    class CTextService {
+        +InitTsf() bool
+        +AppendCode(c, pic) void
+        +EnsureEngine() bool
+    }
+    class BuildIndexTool {
+        +main() int
+        +loadAllTsv(Engine) bool
+        +saveIndex(idx) bool
+    }
+
+    Engine "1" *-- "N" Lex : lex_
+    Engine "1" *-- "1" IdxHeader : 解析
+    IdxHeader "1" *-- "N" SrcFingerprint : src[]
+    IdxHeader "1" *-- "N" LexEntryOnDisk : 定位
+    IdxHeader "1" *-- "N" IndexKeyOnDisk : 定位
+    CTextService "1" --> "1" GlobalState : 使用 g.engine
+    GlobalState "1" *-- "1" Engine
+    BuildIndexTool ..> Engine : 构建期调用

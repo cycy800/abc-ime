@@ -1,0 +1,19 @@
+NOTICE
+======
+
+词库来源披露
+------------
+本仓库 data/ 目录下的 *.tsv 词库文件（words.tsv / sentences.tsv / strokes.tsv /
+pinyin.tsv / rules.tsv / shuangpin.tsv / phrase_pinyin.tsv）由
+「智能ABC 5.0（Microsoft）」提取的 20932 字形音数据构建，仅供学习与研究使用。
+
+- 本仓库为个人工具，非商业分发。
+- 词库内容版权归原始来源（Microsoft 智能ABC）所有；本仓库仅保留为学习/研究
+  参考。若仅用于个人研究请遵循其原始许可；如需公开或商业使用，请自行核实
+  并遵守相应条款。
+- 如需移除或替换词库，可删除 data/*.tsv 并重新生成（见 README「如何生成
+  abc.idx」一节）；程序在缺少二进制索引时会回退到 tsv 词库。
+
+代码许可
+--------
+本仓库源码采用 MIT 许可，见仓库根目录 LICENSE 文件。

@@ -1,0 +1,44 @@
+// abc_ime.rc — 智能 ABC 风格输入法 DLL 版本资源（D1）
+// 构建时由 windres 编译为 abc_ime.res 并链接进 abc_ime.dll / abc_ime32.dll，
+// 使资源管理器「属性 -> 详细信息」与卸载项都能看到版本号（2.0.0.0）。
+// 编译：windres --codepage=65001 abc_ime.rc -O coff -o abc_ime.res
+
+#include <winver.h>
+
+// 输入法图标（状态条徽标 / 语言栏 / 任务栏）：
+// abclogo.ico 由 abclogo.png 生成（16/20/24/32/48/64/128/256 多尺寸）。
+// 资源 ID 101 与 abc_tip.cpp 的 IDI_ABC_LOGO、注册表 IconIndex 必须一致。
+#define IDI_ABC_LOGO 101
+IDI_ABC_LOGO ICON "abclogo.ico"
+// 同一图标再登记为资源 ID 0：语言栏/任务栏读取 IconIndex=0 时，无论按
+// 「资源 ID」还是「ExtractIcon 序号」解析都能拿到本图标。
+0 ICON "abclogo.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION    2,0,0,0
+ PRODUCTVERSION 2,0,0,0
+ FILEFLAGSMASK  0x3fL
+ FILEFLAGS      0x0L
+ FILEOS         0x40004L
+ FILETYPE       0x2L
+ FILESUBTYPE    0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "AbcIme Project"
+            VALUE "FileDescription",  "智能 ABC 风格输入法 (TSF)"
+            VALUE "FileVersion",      "2.0.0.0"
+            VALUE "InternalName",     "abc_ime"
+            VALUE "LegalCopyright",   "Copyright (C) 2026"
+            VALUE "OriginalFilename", "abc_ime.dll"
+            VALUE "ProductName",      "智能 ABC 风格输入法"
+            VALUE "ProductVersion",   "2.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

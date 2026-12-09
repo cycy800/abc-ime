@@ -1,0 +1,10 @@
+Windows Registry Editor Version 5.00
+
+; [历史归档 2026-12-08 · D4] 本文件仅供追溯早期 deploy9 调试，内嵌旧路径且已失效；
+; 不再使用、不随安装包分发。注册请用 install.bat / installer.nsi（动态取 DLL 路径）。
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{6C1F3A20-9E4B-4D71-8A55-2B7D0E1C4F90}\InprocServer32]
+@="<PORTABLE_ROOT>\\workspace\\Claw\\2026-12-05-22-32-03\\智能ABC输入法-v2\\deploy9\\abc_ime.dll"
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Classes\CLSID\{6C1F3A20-9E4B-4D71-8A55-2B7D0E1C4F90}\InprocServer32]
+@="<PORTABLE_ROOT>\\workspace\\Claw\\2026-12-05-22-32-03\\智能ABC输入法-v2\\deploy9\\abc_ime32.dll"

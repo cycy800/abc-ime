@@ -1,0 +1,35 @@
+本轮按审查报告第 8 章执行了高优先级修复，全部改动已逐处回读并做跨文件交叉核对。
+
+## 已修复项（P0/P1）
+设置窗口 （ abc_settings.cpp ）
+
+- S1 ：`PageWndProc` 增加`WM_COMMAND` 转发到主窗，设置项现在会真正走`ApplyAll` 保存并生效（此前只改外观）。
+- S2 ：双拼改为`g_set.shuangpin = IsChecked(ID_SP_SHUANG)` ，去掉“全拼未选中反推”的取反逻辑。
+- S3 ：`IsChecked` /`ComboIndex` 改为`FindPageControl` 跨 5 页查找，保存时不再把其它页开关清零。
+- S4 ：`ApplyAll` 不再跨线程直接改字体，改为`AbcRequestApplyToUi()` 投递到 UI 线程（ abc_tip.cpp 定义、`UiWndProc` 处理`WM_ABC_APPLY_UI` ）。
+- W16 ：`s_openState` 原子占位，防止连点创建两个设置窗口。
+- W17 ：`WM_DESTROY` 释放`s_font` /`s_fontB` ，消除 GDI 字体泄漏。
+- W18 ：重新扫描皮肤后调用`ApplyAll` 。
+上屏与会话生命周期 （abc_tip.cpp）
+
+- S5 ：`CEditSession` 构造`m_owner->AddRef()` 、析构`Release()` ，避免异步会话晚于服务对象释放导致悬空。
+- S6 ：`DoStartComposition` 失败分支先`EndComposition` 再释放，避免遗留永久组合区。
+- W1 ：`DoSetCompositionText` 检查`SetText` 返回值，失败不折叠光标。
+- S7 ：`DoCommitComposition` 返回真实`hr` （不再恒为`S_OK` ）。
+- S8 ：余码保护标志按`hadComp` 置位；无组合路径不会再永久滞留。
+- S11 ：退格与 i 模式数字/字母/符号路径仅在`spaceConvert` 开启时建组合，快速模式不再把编码字母写进正文。
+- W2 ：`DoConvert` 引擎不可用时清理残留候选态。
+- W7 ：数字选字页宽统一夹取，避免非法`pageSize` 造成越界计算。
+日志与引擎
+
+- S9 ：恢复`if (!g_set.debugLog) return;` 门控，日志路径改回`%TEMP%\AbcIme\ime.log` （不再固定写 D 盘）。
+- S10 ：`nth_element` 增加`cap < out.size()` 守卫，消除标准未定义行为。
+- W21 ：删除只写不读的`fullIndex_` 成员与构建循环（ abc_core.h 、 abc_core.cpp ）。
+## 未完成/需说明
+- 未编译验证 ：本机仍无`g++` /`clang++` /`cl` ，原工具链目录不存在（S12 未解决）。以上改动均为源码级人工核对，未通过编译。
+- S7 仅修一半 ：已返回真实`hr` ，但“上屏失败不回滚状态”需要改动`CommitText → CommitByIndex` 的异步返回链，风险较高且无法编译验证，暂未实施。
+- 其余 P1/P2（W3–W15、W19–W20、W22–W33 及性能项）按报告第 3、4 章保留，未在本轮改动。
+## 第 7、8 条结论（详见审查报告）
+- 上屏选择逻辑 ：主链正确（文本来源 → SetText → Collapse → EndComposition）；缺陷集中在失败路径与余码状态，已按 S6/S7/S8/S11 修复主要部分。
+- 与原版一致性 ：核心输入能力齐全，整体约 70%；仍缺软键盘、简繁体、朦胧回忆、v 模式日期/函数、字母选字等，纯笔形改为`u` 前缀属产品决策但设置项未同步。
+完整问题清单与改法见 CODE_REVIEW_v2_20261207.md 。建议下一步先恢复 MinGW-w64 工具链（S12），再执行`build_ime.bat` 编译验证并做真机输入测试。

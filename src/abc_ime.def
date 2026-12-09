@@ -1,0 +1,7 @@
+; abc_ime.def — 导出 4 个标准 COM/注册入口（x64 无名称修饰）
+LIBRARY "abc_ime"
+EXPORTS
+    DllGetClassObject       @1
+    DllCanUnloadNow         @2
+    DllRegisterServer       @3
+    DllUnregisterServer     @4
