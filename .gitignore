@@ -25,6 +25,9 @@ __pycache__/
 .idea/
 *.swp
 
+# 本地产物（安装包不入库，走 Releases）
+dist/
+
 # 本机临时/诊断产物
 *.log
 *.tmp
