@@ -145,7 +145,8 @@ class Engine {
   // prepare() 只建内置兜底与全部小表（含词库行解析），不 addLex/buildIndex；
   // 平台层（改动4B）在 prepare() 后用 CreateFileMapping 映射视图调 loadIndexView()，
   // 失败再调 finishFromTsv()。Win32 代码只在 abc_tip.cpp，本层保持纯 ISO C++17。
-  bool prepare(const std::string& dir, std::string* err = nullptr);
+  bool prepare(const std::string& dir, std::string* err = nullptr,
+               bool parseLexRows = true);
   bool finishFromTsv(std::string* err = nullptr);
   bool loadIndex(const std::string& path, std::string* err = nullptr);
   bool loadIndexView(const char* base, size_t size, std::string* err = nullptr);
@@ -159,6 +160,23 @@ class Engine {
   // 这里只保存指针，不含任何 Win32 代码，abc_core 保持纯 ISO C++17。
   void setIndexView(const char* base, size_t size) { idxViewBase_ = base; idxViewSize_ = size; }
   void clearIndexView() { idxViewBase_ = nullptr; idxViewSize_ = 0; }
+  // ── 照老方案改热频词加载（Tier0 热档索引 + 冷词后台分块补全）─────────────
+  // 启动只同步索引 w>=阈值 的热词（Tier0，~115K key），冷词下标入队后台补；
+  // 补完 coldDone_ 后 index_/charRank_/firstIndex_/lex_ 与全量 tsv 路径逐字段一致（0 diff）。
+  void setHotThresholds(long long wordMin, long long sentMin) {
+    hotWordMin_ = wordMin; hotSentMin_ = sentMin;
+  }
+  void loadColdChunk(size_t n, std::string* err = nullptr);   // 后台分块补全（持 mu_，可安全并发）
+  size_t coldPending() const;        // 尚未补索引的冷词条数（load 后可查，用于诊断/probe）
+  bool   coldDone() const { return coldDone_; }
+  // ── 二轮热文件（2026-12-10）：data/tier0_hot.tsv 同步 Tier0，全量冷行后台补 ──────
+  bool lastLoadUsedHotFile() const { return usingHotFile_; }  // 本次 load 是否走热文件快路
+  void setAllowHotFile(bool allow) { allowHotFile_ = allow; } // 置 false 强制全量 tsv 回退路径
+  // ── 锁饥饿可观测（2026-12-10 修复）─────────────────────────────────────────
+  // convert() 入口等 mu_ 的最坏耗时（毫秒，跨线程累计峰值）。修复目标 <50ms。
+  // 后台补全线程可在结束后读它确认前台未被饿死；probe 模拟 Typing 也读它取证。
+  static double maxConvertLockWaitMs();
+  static void   resetConvertLockWaitStats();
 
   std::vector<Candidate> convert(const std::string& raw, const Options& opt = Options()) const;
   // 最长前缀匹配（自动成词）：从码首找最长可完整消费的前缀，
@@ -305,8 +323,39 @@ class Engine {
   mutable std::string last_;
   std::string userPath_;                  // 词频/自造词存储文件
   bool        dirty_ = false;             // 自上次写盘后是否有改动
-  bool        preferIndex_ = true;        // 改动4：默认优先二进制索引；构建期可关闭强制走 tsv
+  // 照老方案（2026-12-10）Tier0 热频词加载：默认 false -> load() 恒走 tsv 分档路径
+  // （Tier0 同步建小 index_ + 冷词后台分块补全，首键 ~67ms，见 hotWordMin_/hotSentMin_）。
+  // 翻回 true 即恢复「读 154MB abc.idx」旧快路（§2.4 项6 回退资产）；构建期 build_index/
+  // verify_index 显式 setPreferIndex(...) 覆盖默认，不受此处影响。
+  bool        preferIndex_ = false;
   bool        usedIndex_   = false;       // 上次 load 是否走了 idx 路径（验证工具用）
+  // ── 热频词加载档位（照老方案：tsv 直接加载 + 词频切 Tier0，去 idx 4.38M map 物化）────
+  // words/sentences 第 2 列词频阈值：w>=阈值 的词在 load() 同步索引（Tier0 热档），
+  // 其余入 coldPending_ 队列由后台 loadColdChunk() 分块补索引。默认 5000/5000（A 档，
+  // 12,676 条 → 派生 ~115K key），可由 settings.ini 覆盖；收紧/放宽均走配置不硬编码。
+  long long   hotWordMin_  = 5000;
+  long long   hotSentMin_  = 5000;
+  // 后台分块补全：load() 后尚未建索引的冷词条 lex_ 下标队列（下标单调递增，分块不交叉）。
+  // 仅 load 期间 + 后台补全程有效；补完 coldDone_ 后置空。
+  std::vector<size_t>      coldPending_;
+  size_t      coldCursor_  = 0;          // loadColdChunk 已消费到 coldPending_ 的位置
+  bool        coldDone_    = false;      // 冷词补索引是否完成（probe/diff 判 0 diff 用）
+  // ── 二轮热文件方案（2026-12-10）：load() 优先读 data/tier0_hot.tsv 做同步 Tier0 索引
+  //    （首键几十 ms），全量 words/sentences.tsv 的冷行交给后台 loadColdChunk() 解析补全，
+  //    补完 coldDone_ 后与全量 tsv 路径 0-diff。热文件缺失/损坏/阈值不匹配 -> 回退全量解析。
+  bool   usingHotFile_  = false;         // 本次 load 是否走了热文件路径
+  bool   allowHotFile_  = true;          // 置 false 强制全量 tsv 回退路径（diff 全量基准/回退验证用）
+  // 已同步入 lex_ 的热词键 "type\x1Ftext"（后台判 全量行−热行；(text,type) 全库唯一，见 extract 工具）
+  std::unordered_set<std::string> hotKeys_;
+  // 后台待补冷行 = 全量 words/sentences 中「不在热文件」的行 + 「外部未收录」的内置 seed。
+  // 热文件模式下 load() 同步只 addLex/indexOne 热行，这些冷行由 loadColdChunk() 分块补（0-diff 关键：
+  // 补完 coldDone_ 后 lex_ 的 (text,type,w) 多重集与全量 tsv 路径逐条一致 -> 候选 0 diff）。
+  // 首块时 loadColdChunk 一次性读全量 words/sentences 构造本向量（后台，不在首键同步路径），
+  // 补完即 clear，不长期驻留（32 位 RAM 友好）。
+  struct HotColdRow { std::string text; long long w; int type; };
+  std::vector<HotColdRow>  coldRows_;
+  size_t  coldRowCursor_   = 0;          // loadColdChunk 已消费的冷行位置
+  bool    coldRowsBuilt_   = false;      // 冷行向量是否已构造（首块构造）
   const char* idxViewBase_ = nullptr;     // 平台层注入的只读 idx 映射视图（仅 load 期间有效）
   size_t      idxViewSize_ = 0;
   std::string dataDir_;                   // 当前 data 目录（loadIndex/verifySources 用）
@@ -332,6 +381,18 @@ class Engine {
   std::vector<std::string> abbrVariants(const std::string& w, const std::vector<std::string>& cs) const;
   void addLex(const std::string& text, long long w, int type);
   void buildIndex();
+  // 照老方案：把 buildIndex() 逐条循环体抽成单条索引器，Tier0（load 同步）与
+  // loadColdChunk（后台补全）共用，保证分块增量合并与全量 buildIndex 逐字段等价。
+  void indexOne(size_t i);
+  // 二轮热文件（2026-12-10）：读 data/tier0_hot.tsv 建同步 Tier0 索引。成功返回 true 并置
+  // usingHotFile_；缺失/损坏/阈值不匹配返回 false（load() 据此回退全量 tsv 解析路径，不报错）。
+  bool tryHotFile(std::string* err);
+  // 后台一次性构造「全量行−热行」的冷行向量 coldRows_（读全量 words/sentences.tsv，跳过已在
+  // hotKeys_ 的热行，追加外部未收录的内置 seed）。仅热文件模式、loadColdChunk 首块调用（后台，
+  // 不在首键同步路径）。口径与全量 finishFromTsv 的 builtin/extText 去重逐条一致 -> 补完 0 diff。
+  // 锁饥饿修复（2026-12-10）：读文件 + 构造 46.8 万行这段在**不持 mu_** 下完成（进局部向量），
+  // 仅最后一步短暂持锁 swap 进 coldRows_，避免秒级霸锁饿死前台 convert。
+  void buildHotColdRows(std::string* err);
   // 改动4：tsv 路径（可强制，供构建期生成 idx）；idx 解析与校验。
   void loadWordsTsAndBuild(const std::vector<LoadRow>& rows,
                            const std::vector<Lex>& builtinLex);
