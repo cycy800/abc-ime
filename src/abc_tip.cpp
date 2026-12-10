@@ -24,6 +24,9 @@
 #include <algorithm>
 #include <unordered_map>
 #include <mutex>
+#include <atomic>
+#include <thread>
+#include <exception>   // std::exception：后台冷词补全线程 catch 用（不吞异常红线，显式包含不依赖传递包含）
 
 // 图标资源 ID：与 abc_ime.rc 的 IDI_ABC_LOGO / 注册表 IconIndex 保持同一数值。
 #define IDI_ABC_LOGO 101
@@ -1599,48 +1602,82 @@ bool CTextService::EnsureEngine()
     return EnsureEngineStatic();
 }
 
+// 后台冷词补全线程（照老方案 Tier0，2026-12-10）：
+// 同步 load() 已建好 Tier0 热档小 index_（首键 ~67ms 即用），冷词下标在 coldPending_。
+// 本线程分块（每块 kChunk 条）调用 loadColdChunk() 补全冷词索引，直至 coldDone()；
+// 全程复用 Engine 内部 recursive_mutex，与前台 convert()/按键 安全串行，不引入新锁。
+// 单线程即可（48 万条级不需要线程池）。异常/失败路径必须写 ImeLogAlways（不吞异常红线），
+// 线程跑完即自然 return（不常驻、不增 refCount、不阻止 DLLCanUnloadNow）。
+// 锁饥饿修复（2026-12-10）：块大小 2000 -> 256。旧值单块持锁 ~36ms，235 块紧挨着
+// 重抢非公平 recursive_mutex，前台 convert 全程饿死 ~8s。256 条单块持锁 <10ms，
+// 配合块间 yield，前台随时能插队拿锁 -> 候选框即时出。
+static const size_t kColdChunk = 256;
+// 原子守卫：TIP 线程与设置窗口线程可能并发首次进入 EnsureEngineStatic（g.engineLoaded
+// 本身是非原子 check-then-act，属既有模式、不在本轮修）。用 CAS 保证后台补全线程
+// 全进程只 spawn 一次——即使两个线程同时通过首行检查、都走到 spawn 点，也只有一个
+// 真正创建线程，贴合计划 ②D「单线程即可」。
+static std::atomic_bool g_coldBgStarted{false};
+static void LoadColdBackground()
+{
+    try {
+        std::string err;
+        size_t total = 0;
+        while (!g.engine.coldDone()) {
+            // coldPending()==0 时 loadColdChunk 立即置 coldDone_ 并 return（空队列），
+            // 循环自然收敛；非空则补一块 kColdChunk。
+            g.engine.loadColdChunk(kColdChunk, &err);
+            if (!err.empty()) {
+                ImeLogAlways("cold load chunk failed: %s", err.c_str());
+                // 失败不无限重试：置日志后跳出，避免后台线程在坏数据上死转。
+                break;
+            }
+            ++total;
+            // 块间显式短睡：recursive_mutex 非公平，单纯 yield 只让给同优先级就绪线程，
+            // 前台按键线程刚被唤醒时未就绪，会被后台连续重抢饿死（实测慢调用 44 次）。
+            // sleep 1ms 给前台确定的抢锁窗口，实测慢调用降到 3 次。1830 块 ×1ms ≈1.8s
+            // 后台补全总时长可接受（补全本就在后台，不阻塞首键/候选）。
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (g.engine.coldDone()) {
+            ImeLogAlways("cold load done: %zu chunks, all lexeme index built (Tier0 + cold)",
+                         total);
+            // 锁饥饿可观测：报告整个补全期前台 convert 等锁的最坏时长（修复目标 <50ms）。
+            const double maxWait = abc::Engine::maxConvertLockWaitMs();
+            if (maxWait > 50.0)
+                ImeLogAlways("WARN convert lock wait peaked %.1f ms during cold fill (>50ms target)",
+                             maxWait);
+            else
+                ImeLogAlways("convert lock wait peak %.1f ms during cold fill (OK <50ms)", maxWait);
+        }
+    } catch (const std::exception& e) {
+        // 不吞异常：后台线程崩溃前留下可查证据（code.md 红线：异常不吞）
+        ImeLogAlways("cold load EXCEPTION: %s", e.what());
+    } catch (...) {
+        ImeLogAlways("cold load UNKNOWN exception (non std::exception)");
+    }
+}
+
 // 引擎加载（无实例依赖，设置窗口与 TIP 实例共用）
 static bool EnsureEngineStatic()
 {
     if (g.engineLoaded) return true;
     std::string err;
     const std::wstring dir = DllDirWide() + L"\\data";
-    // 改动4B（2026-12-09）：只读匿名映射 data\abc.idx，交给引擎零拷贝解析。
-    // Win32 代码只在本文件（平台层）；abc_core 保持纯 ISO C++17。
-    // 多进程各自映射同一磁盘文件，OS standby list 自动共享同一份物理页。
-    // 映射不长期持有：load() 内已把数据复制进引擎自有容器，随后 RAII 释放。
-    struct IdxViewRAII {
-        HANDLE hFile = INVALID_HANDLE_VALUE;
-        HANDLE hMap  = nullptr;
-        const char* base = nullptr;
-        ~IdxViewRAII() {
-            if (base) UnmapViewOfFile(base);
-            if (hMap) CloseHandle(hMap);
-            if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
-        }
-    } view;
-    const std::wstring idxPath = dir + L"\\abc.idx";
-    view.hFile = CreateFileW(idxPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (view.hFile != INVALID_HANDLE_VALUE) {
-        view.hMap = CreateFileMappingW(view.hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
-        if (view.hMap) {
-            view.base = static_cast<const char*>(MapViewOfFile(view.hMap, FILE_MAP_READ, 0, 0, 0));
-            if (view.base) {
-                // idx 约 40-60MB，远小于 32/64 位 size_t 上限，直接取低 32 位安全。
-                const DWORD loSize = GetFileSize(view.hFile, nullptr);
-                if (loSize != INVALID_FILE_SIZE && loSize > 0)
-                    g.engine.setIndexView(view.base, static_cast<size_t>(loSize));
-            }
-        }
-    }
+    // Tier0 热频词加载（照老方案，2026-12-10）：load() 内部走 finishFromTsv() 分档——
+    // words/sentences 第 2 列词频 w>=阈值 的热词同步建小 index_（~115K key，首键 ~67ms），
+    // 冷词下标入 coldPending_ 队列；不再默认读 154MB abc.idx 映射（旧 idx 快路已在
+    // abc_core::load 里降为 setPreferIndex(true) 的可选回退分支，v1 死代码保留）。
     // 审查 🔴3：加载失败/数据不全必须留下可查证据，不能「能用但只有 20 个词」
     // 却日志一片干净。引擎仍以内置兜底数据保持可用，AbcEngineEnsure() 返回 false。
-    // 审查 5.6-2：以下三类属致命诊断，走 ImeLogAlways，默认（debugLog=false）也写日志。
+    // 审查 5.6-2：以下致命诊断走 ImeLogAlways，默认（debugLog=false）也写日志。
+    // ②B（照老方案，2026-12-10）：把 settings.ini 的 Tier0 阈值接到引擎（不硬编码进业务逻辑）。
+    // g_set.hotWordMin/hotSentMin 默认 5000/5000 = A 档推荐，可在 %APPDATA%\AbcIme\settings.ini
+    // 的 [settings] 节覆盖（紧档 5000/8000、宽档 3000/8000）；改后需重启进程才重新加载引擎生效。
+    // 防御性 AbcLoadSettings()：EnsureEngineStatic 首调可能来自设置窗口线程而非 Activate()，
+    // 此处确保 g_set 已被 ini 填充（幂等读同一文件），再取当前值设阈值；缺 ini 时默认兜底。
+    AbcLoadSettings();
+    g.engine.setHotThresholds(g_set.hotWordMin, g_set.hotSentMin);
     g.engineLoaded = g.engine.load(WideToUtf8(dir), &err);
-    g.engine.clearIndexView();   // 视图生命周期结束；引擎已复制为自有数据
-    // 改动4：idx 回退原因已由 Engine::load() 写进 err（如 "abc.idx 回退: ..."），
-    // 下面这条 ImeLogAlways 会一并落盘，便于发现 idx 缺失/损坏/源变更。
     if (!g.engineLoaded || !err.empty())
         ImeLogAlways("engine load: %s (dir=%ls)",
                      err.empty() ? "FAILED" : err.c_str(), dir.c_str());
@@ -1656,6 +1693,19 @@ static bool EnsureEngineStatic()
     const size_t missPy = g.engine.lexMissingPy();
     if (missPy > 0)
         ImeLogAlways("lex: %zu 条词因缺读音降级为首字索引（建议补 pinyin.tsv）", missPy);
+    // Tier0：加载成功且仍有冷词待补 -> 起单个后台线程分块补全（detach，跑完即止）。
+    // 只在此处 spawn：g.engineLoaded 幂等首行保证后续 EnsureEngineStatic 直接 return，
+    // 天然只起一个后台线程。补完前 ~3s 窗口低频词暂缺（热频/单字/常用联想即时全齐、
+    // 排序正确），coldDone_ 后词频排序自然补齐（见实施计划 ②D / 2.4 项 1）。
+    if (g.engineLoaded && g.engine.coldPending() > 0) {
+        // CAS 原子守卫：只有一个线程能成功把 false->true 并 spawn，其余直接跳过。
+        bool expected = false;
+        if (g_coldBgStarted.compare_exchange_strong(expected, true)) {
+            ImeLogAlways("Tier0 ready: %zu cold lexeme queued for background fill",
+                         g.engine.coldPending());
+            std::thread(LoadColdBackground).detach();
+        }
+    }
     return g.engineLoaded;
 }
 

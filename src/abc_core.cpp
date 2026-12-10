@@ -11,9 +11,46 @@
 #include <limits>
 #include <cstdio>
 #include <cstring>   // 改动4：磁盘结构 memcpy / memset / strlen
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 namespace abc {
 namespace {
+
+// 锁饥饿可观测：convert() 入口等 mu_ 的最坏毫秒数（跨线程峰值，atomic 无锁更新）。
+// 修复后目标 <50ms；probe 模拟 Typing 读它取证。
+std::atomic<double> g_maxConvertLockWaitMs{0.0};
+void noteConvertLockWait(double ms) {
+  double cur = g_maxConvertLockWaitMs.load(std::memory_order_relaxed);
+  while (ms > cur &&
+         !g_maxConvertLockWaitMs.compare_exchange_weak(cur, ms, std::memory_order_relaxed)) {}
+}
+
+// 前台入口锁计时器：测量「因 mu_ 被后台占而争用等待」的时间（不是持锁时长、也不是
+// 线程被 OS 调度挂起的时间），用于验证后台补全期间前台候选框不被饿死。
+// 实现要点：先 try_lock()，成功即 0 等待直接返回（此时即便线程曾被调度挂起也**不**
+// 算等锁——那是调度延迟，不是锁争用，实测会把峰值虚高到数百 ms）；只有 try_lock
+// 失败（锁真被别人持有）才计时并阻塞 lock()。recursive_mutex 重入时 try_lock 成功，
+// 不会虚增峰值。
+class TimedLock {
+ public:
+  explicit TimedLock(std::recursive_mutex& m) : m_(m) {
+    if (m_.try_lock()) { held_ = true; return; }   // 锁空闲/重入：零等待
+    const auto t0 = std::chrono::steady_clock::now();
+    m_.lock();                                     // 真正争用：阻塞至锁释放
+    const double ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t0).count();
+    noteConvertLockWait(ms);
+    held_ = true;
+  }
+  ~TimedLock() { if (held_) m_.unlock(); }
+  TimedLock(const TimedLock&) = delete;
+  TimedLock& operator=(const TimedLock&) = delete;
+ private:
+  std::recursive_mutex& m_;
+  bool held_ = false;
+};
 
 size_t clen(unsigned char c) {
   if (c < 0x80) return 1;
@@ -461,7 +498,7 @@ std::vector<std::string> Engine::abbrVariants(const std::string& w) const {
   return abbrVariants(w, chars(w));
 }
 std::vector<std::string> Engine::abbrVariants(const std::string& w, const std::vector<std::string>& cs) const {
-  // 改动3：cs 由调用方（addLex/buildIndex）算一次后复用，不再内部 chars(w)。
+  // 改动3：cs 由调用方(addLex/buildIndex)算一次后复用，不再内部 chars(w)。
   // 逐字读音来源：显式词组拼音切分结果优先，否则退回 hz2py_ 逐字反查
   std::vector<std::string> pyOf;
   auto pc = phraseChars_.find(w);
@@ -558,27 +595,34 @@ void Engine::buildIndex() {
   charRank_.clear();
   firstIndex_.clear();
   // 单字候选由 pinyinCandidates 的切分分支提供，这里只索引词库条目
-  for (size_t i = 0; i < lex_.size(); ++i) {
-    // 改动3：abbrVariants / charRank / firstIndex 三处复用 lex_[i].cs，
-    // 不再各自 chars() 重新分解。lex_ 顺序、full 值、索引内容均与改动前逐字节一致。
-    const std::vector<std::string>& cs = lex_[i].cs;
-    std::vector<std::string> codes = abbrVariants(lex_[i].text, cs);
-    if (codes.empty()) {
-      // W23：含未收录读音的生僻字词条退回首字读音索引，保证仍可被检索到。
-      if (!cs.empty()) {
-        auto it = hz2py_.find(cs.front());
-        if (it != hz2py_.end()) codes.push_back(it->second);
-      }
-    }
-    for (const std::string& code : codes) {
-      index_[code].push_back(i);
-    }
-    for (const std::string& c : cs) charRank_[c] += 1;
-    // 首字索引：音形词联想按「首字读音」查，避免全库扫描
-    if (!cs.empty()) firstIndex_[cs[0]].push_back(i);
-  }
+  for (size_t i = 0; i < lex_.size(); ++i)
+    indexOne(i);
   // 读音 → 汉字（含多音字备选读音），供词联想把 py0 换成首字候选
   rebuildPy2chars();
+}
+
+// 照老方案改热频词加载：把 buildIndex() 逐条循环体抽成单条索引器 indexOne(i)。
+// Tier0（load 同步 buildIndex 里逐条调）与冷词后台 loadColdChunk() 共用同一函数，
+// 保证「分块增量合并 ≡ 全量 buildIndex」逐字段等价（index_/charRank_/firstIndex_ 的
+// 累加满足交换律，与处理顺序无关，见等价性论证 a/b/c）。调用方必须持 mu_。
+void Engine::indexOne(size_t i) {
+  // 改动3：abbrVariants / charRank / firstIndex 三处复用 lex_[i].cs，
+  // 不再各自 chars() 重新分解。lex_ 顺序、full 值、索引内容均与改动前逐字节一致。
+  const std::vector<std::string>& cs = lex_[i].cs;
+  std::vector<std::string> codes = abbrVariants(lex_[i].text, cs);
+  if (codes.empty()) {
+    // W23：含未收录读音的生僻字词条退回首字读音索引，保证仍可被检索到。
+    if (!cs.empty()) {
+      auto it = hz2py_.find(cs.front());
+      if (it != hz2py_.end()) codes.push_back(it->second);
+    }
+  }
+  for (const std::string& code : codes) {
+    index_[code].push_back(i);
+  }
+  for (const std::string& c : cs) charRank_[c] += 1;
+  // 首字索引：音形词联想按「首字读音」查，避免全库扫描
+  if (!cs.empty()) firstIndex_[cs[0]].push_back(i);
 }
 
 void Engine::rebuildPy2chars() {
@@ -591,13 +635,22 @@ void Engine::rebuildPy2chars() {
       if (!r.empty()) py2chars_[r].push_back(kv.first);
 }
 
-bool Engine::prepare(const std::string& dir, std::string* err) {
+// 二轮热文件（2026-12-10）：parseLexRows=false 时只建「小表」——pinyin/strokes/rules/shuangpin/
+// phrase_pinyin + seed()，不解析 words/sentences 全量行（481k 行的 TSV 切分/字符串分配是首键
+// 1060ms 的主因）。热文件路径用它做几十 ms 同步 Tier0；全量 words/sentences 改由后台
+// loadColdChunk() 分块解析补冷行（0-diff 不变量在补完 coldDone_ 后成立）。
+bool Engine::prepare(const std::string& dir, std::string* err, bool parseLexRows) {
   (void)err;   // 关键表缺失诊断由 load() 统一写 err
   std::lock_guard<std::recursive_mutex> lk(mu_);
   dataDir_ = dir;
   pendingRows_.clear();
   pendingBuiltin_.clear();
   pendingMissing_.clear();
+  hotKeys_.clear();
+  coldRows_.clear();
+  coldRowCursor_ = 0;
+  coldRowsBuilt_ = false;
+  usingHotFile_ = false;
   usedIndex_ = false;
   seed();
   const auto builtinHz2Py = hz2py_;  // 内置简体常用字的读音固定，防止外部表改变多音字归属
@@ -628,8 +681,13 @@ bool Engine::prepare(const std::string& dir, std::string* err) {
   };
   readTsv("pinyin.tsv", 0, true);
   readTsv("strokes.tsv", 1, false);
-  readTsv("words.tsv", 2, true);
-  readTsv("sentences.tsv", 3, false);
+  // 二轮热文件：parseLexRows=false 时不在此同步解析 words/sentences 全量行（首键 1060ms 主因）；
+  // 冷行改由后台 loadColdChunk() 读全量 tsv 补。此模式下 words/sentences 缺失不再判「缺关键表」
+  // （同步路径只需要小表 + 热文件即可出 Tier0 首键），缺失退化为「只有热词」，由后台补全兜底。
+  if (parseLexRows) {
+    readTsv("words.tsv", 2, true);
+    readTsv("sentences.tsv", 3, false);
+  }
 
   // 显式词组拼音：解决「银行/睡觉/音乐/调整/便宜/重复」等多音字逐字反查读错的问题
   phrasePy_.clear();
@@ -768,8 +826,106 @@ bool Engine::prepare(const std::string& dir, std::string* err) {
   return missing.empty();   // 缺关键表 = 加载失败（调用方必须能看见）
 }
 
-// 改动4：从 prepare() 解析好的行重建全部词条索引（原 load 的词条段），
-// 供「idx 不可用」时回退调用。lex_ 顺序、full 值、各索引内容与改动前逐字节一致。
+// 照老方案改热频词加载：从 prepare() 解析好的行重建词条 + 索引。
+// 关键设计（0-diff 不变量）：lex_ 按全量文件序 addLex 填**满**（下标与全量 tsv 路径
+// 逐条一致，lexSize 稳定、单字池/词组池候选集不变）；只对「4.38M-key 的 index_ 物化」
+// 做分档——w>=阈值 的热词（Tier0）在 load 内同步逐条 indexOne，冷词下标入队
+// coldPending_，由 abc_tip.cpp 后台线程 loadColdChunk() 分块补全。补完 coldDone_ 后
+// index_/charRank_/firstIndex_/lex_ 与全量 buildIndex 路径逐字段一致（累加满足交换律、
+// 排序全序与插入序无关）→ 全候选 0 diff。
+
+// ── 二轮热文件（2026-12-10）：Tier0 热文件快路 ─────────────────────────────
+// 读 data/tier0_hot.tsv（构建期 extract_tier0_hot 抽出的 w>=阈值 热行，~410KB）做**同步**
+// Tier0 索引：首键几十 ms（对比全量 tsv 解析 1060ms）。小表（pinyin/strokes/kFreqOrder）
+// 已由 prepare(parseLexRows=false) 整份建好；热文件只含热行，冷行全量 words/sentences.tsv
+// 改由后台 loadColdChunk() 读全量 tsv、按「全量行 − hotKeys_」补冷行（0-diff 关键：补完
+// coldDone_ 后 lex_ 的 (text,type,w) 多重集与全量 tsv 路径逐条一致 -> 候选 0 diff）。
+// 热文件缺失/损坏/阈值头与 Engine 阈值成员不匹配 -> 返回 false，load() 无损回退全量 tsv
+// 解析路径（1.2s 级降级，不报错）。返回 true 时已 addLex+indexOne 全部热行、清干净旧索引。
+bool Engine::tryHotFile(std::string* err) {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (err) err->clear();
+  if (!allowHotFile_) return false;                 // 显式禁用热文件（diff 全量基准/回退验证）
+  std::string buf;
+  if (!readFile(dataDir_ + "/tier0_hot.tsv", buf)) {
+    if (err) *err = "tier0_hot: 文件不存在 -> 回退全量 tsv";
+    return false;                                    // 缺失：静默回退（构建未抽热文件属正常）
+  }
+  const auto lines = linesOf(buf);
+  if (lines.empty()) { if (err) *err = "tier0_hot: 空文件"; return false; }
+  // 文件头校验：首行必须 #abc-tier0-hot 且阈值与 Engine 成员一致；不一致 -> 回退全量
+  // （阈值被 settings 改成非 5000/5000 时热文件即失效，行为写明，见 ②C）。
+  const std::string& hdr = lines.front();
+  if (!sw(hdr, "#abc-tier0-hot")) { if (err) *err = "tier0_hot: 文件头非法"; return false; }
+  long long hw = 0, hs = 0;
+  for (const std::string& tok : tsv(hdr)) {
+    // correctness（二轮返工 2026-12-10）：头字段 stoll 必须和下方数据行 859/862 同口径防抛。
+    // 损坏头（如 wordMin=abc）若让 std::invalid_argument/out_of_range 逃出 tryHotFile，
+    // 会沿 load()->EnsureEngineStatic()->AbcEngineEnsure() 穿越 COM 边界使宿主
+    // (explorer/记事本/WPS) 崩溃。捕获即按「热文件损坏」处理：写 err + 回退全量 tsv。
+    if (sw(tok, "wordMin=")) {
+      try { hw = std::stoll(tok.substr(8)); }
+      catch (...) { if (err) *err = "tier0_hot: 头 wordMin 非数字 -> 回退全量"; return false; }
+    } else if (sw(tok, "sentMin=")) {
+      try { hs = std::stoll(tok.substr(8)); }
+      catch (...) { if (err) *err = "tier0_hot: 头 sentMin 非数字 -> 回退全量"; return false; }
+    }
+  }
+  if (hw != hotWordMin_ || hs != hotSentMin_) {
+    if (err) *err = "tier0_hot: 阈值不匹配(文件 " + std::to_string(hw) + "/" +
+                       std::to_string(hs) + " vs 引擎 " + std::to_string(hotWordMin_) + "/" +
+                       std::to_string(hotSentMin_) + ") -> 回退全量";
+    return false;
+  }
+  // 清干净旧索引（同 buildIndex 三张 map + lex_），从热文件重建 Tier0 热档。
+  // 二轮性能：预 reserve 避免 12,676 行插入时 index_/charRank_/firstIndex_ 反复 rehash
+  // （实测热档 index_ 约 11.5 万 key）。只改容量、不改内容/顺序 -> 0-diff 不受影响。
+  lex_.clear();
+  lex_.reserve(lines.size() + 32);
+  index_.clear();
+  // 锁饥饿修复：冷补全会向 index_ 插入约 300 万个 key。旧 reserve(160000) 远不够，
+  // 补到 35万/71万/144万/293万时 index_ 触发 4 次 rehash（bucket 翻倍 + 重排全部节点），
+  // 单次 44~449ms 全程持 mu_，前台 convert 被连带饿死。同步期（首键前）一次性预留
+  // 到最终规模，把 4 次秒级 rehash 提前为 1 次后台加载期分配；只改容量不改内容/顺序 ->
+  // 0-diff 不变量保持。
+  index_.reserve(6000000);
+  charRank_.clear();
+  charRank_.reserve(60000);
+  firstIndex_.clear();
+  firstIndex_.reserve(60000);
+  hotKeys_.clear();
+  coldRows_.clear();
+  coldRowCursor_ = 0;
+  coldRowsBuilt_ = false;
+  coldPending_.clear();
+  coldCursor_ = 0;
+  coldDone_ = false;
+  // 逐热行 addLex + 立即 indexOne（热行同步建 Tier0 index_）。行格式：text\ttype\tw。
+  // 保留 source type（1=words、2=sentences）：与全量路径「words 行在前、sents 行在后」的
+  // 加入序一致 -> 同 (text,type,w) 多重集，first-seen 去重口径与全量逐条 0 diff。
+  for (size_t li = 1; li < lines.size(); ++li) {
+    const std::vector<std::string> f = tsv(lines[li]);
+    if (f.size() < 3 || f[0].empty()) continue;
+    int type = 0;
+    try { type = (int)std::stoll(f[1]); } catch (...) { if (err) *err = "tier0_hot: 坏行(type)"; return false; }
+    if (type != 1 && type != 2) continue;           // 热文件只含 words(1)/sentences(2)
+    long long w = 0;
+    try { w = std::stoll(f[2]); } catch (...) { if (err) *err = "tier0_hot: 坏行"; return false; }
+    const size_t before = lex_.size();
+    addLex(f[0], w, type);
+    if (lex_.size() == before) continue;            // addLex 早退（缺读音），跳过
+    indexOne(lex_.size() - 1);                       // 热行同步索引
+    hotKeys_.insert(std::to_string(type) + "\x1F" + f[0]);  // 后台判「全量行−热行」用
+  }
+  // 内置 seed 兜底不在这里做：外部未收录的内置 seed（如 我爱中国/今天天气很好/请输入拼音）
+  // 由后台 buildHotColdRows() 统一补（与全量 finishFromTsv 的 extText gate 口径逐条一致 ->
+  // 补完 0 diff）。这里只保证热行已 addLex+indexOne；seed 补全归冷行阶段。
+  rebuildPy2chars();
+  usedIndex_ = false;
+  usingHotFile_ = true;
+  return true;
+}
+
 bool Engine::finishFromTsv(std::string* err) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
   using Row = LoadRow;
@@ -778,43 +934,254 @@ bool Engine::finishFromTsv(std::string* err) {
 
   // 用更新后的字→拼音表重建全部词条索引
   lex_.clear();
+  // 自查 Bug4（0-diff 不变量）：load() 调用链 prepare()→seed()→buildIndex() 已给 20 条 seed
+  // 词在 index_/charRank_/firstIndex_ 里建过索引（buildIndex 行 556-559 先 clear 再逐条入）。
+  // 若此处只 lex_.clear() 而不清这三张 map，seed 遗留的下标 0..19 会残留、指向已被清空的
+  // 旧 lex_ 槽位；indexOne 再往同一 code 向量 push 新下标 -> 候选向量混入 stale 旧下标，
+  // 候选重复/错位，且二次 load 持续累加（不幂等）。必须与 buildIndex() 同构、先把三 map 清空，
+  // 让 finishFromTsv 从干净状态重建，补完 coldDone_ 后与全量 buildIndex 路径逐字段 0 diff。
+  index_.clear();
+  charRank_.clear();
+  firstIndex_.clear();
   // 内置 seed 词只作兜底：外部词库已收录的同名词条一律以外部真实词频为准。
   // 否则内置的固定低权重（100/80）会因为索引先命中而被去重保留，
   // 把「计算机」这类权重 30 万的词压到候选末尾。
-  {
-    std::unordered_map<std::string, int> extText;
-    for (const Row& r : rows)
-      if (r.type == 2 || r.type == 3) extText[r.a] = 1;
-    for (const Lex& L : builtinLex)
-      if (!extText.count(L.text)) addLex(L.text, L.w, L.type);
-  }
+  // extText 提升到函数作用域：builtin 与外部行两遍循环都需查「外部是否已收录」，
+  // 若放进局部 {} 块，块结束后 builtin 循环引用它会编译不过（自查 Bug1）。
+  std::unordered_map<std::string, int> extText;
   for (const Row& r : rows)
-    if (r.type == 2 || r.type == 3) addLex(r.a, r.w, r.type == 2 ? 1 : 2);
-  buildIndex();
+    if (r.type == 2 || r.type == 3) extText[r.a] = 1;
+  // Tier0 分档：外部行按第 2 列词频 w 切。w>=阈值 同步索引；w<阈值 入 coldPending_
+  // 后台补。builtinLex 非ext 部分全部同步索引（内置 seed 净 3 条，量小且必须即时可用）。
+  coldPending_.clear();
+  coldCursor_ = 0;
+  coldDone_ = false;
+  // builtin：只索引「外部未收录」的内置兜底词。用 addLex 前后 lex_.size() 变化定位
+  // 刚入 lex_ 的真实下标——addLex 在缺读音时会早退（不入 lex_，见 addLex 行 546/548），
+  // 若盲目用 size()-1 会指向上一条，造成索引错位（自查 Bug3）。builtin 必须「先过滤、
+  // 再 addLex、再立即 indexOne」一气呵成，不能拆成第二遍独立循环（size 恒定会错位，自查 Bug2）。
+  for (const Lex& L : builtinLex) {
+    if (extText.count(L.text)) continue;   // 外部已收录 -> 以外部真实词频为准，内置跳过
+    const size_t before = lex_.size();
+    addLex(L.text, L.w, L.type);
+    if (lex_.size() == before) continue;   // addLex 早退（缺读音），未入 lex_，跳过
+    indexOne(lex_.size() - 1);             // 该内置词刚入 lex_ 的下标，与全量 buildIndex 同序
+  }
+  // 外部行：全量文件序 addLex（与全量路径逐条一致）；w>=阈值 同步索引，w<阈值 入冷队列。
+  for (const Row& r : rows) {
+    if (r.type != 2 && r.type != 3) continue;
+    const size_t before = lex_.size();
+    addLex(r.a, r.w, r.type == 2 ? 1 : 2);   // lex_ 全量文件序（与全量路径一致）
+    if (lex_.size() == before) continue;      // addLex 早退（缺读音），不入队/不索引，下标不错位
+    const size_t i = lex_.size() - 1;
+    const int type = r.type == 2 ? 1 : 2;
+    const bool hot = (type == 1 && r.w >= hotWordMin_) ||
+                     (type == 2 && r.w >= hotSentMin_);
+    if (hot) indexOne(i);
+    else coldPending_.push_back(i);           // 冷词：下标单调递增，后台分块不交叉
+  }
+  rebuildPy2chars();   // py2chars_ 由 hz2py_/hz2pyAlt_ 建，与词条无关；补完前也需就绪
+  // 冷词补全完成后（loadColdChunk 全量 drain 时）再补一次 rebuildPy2chars 兜底
+  // （此时与全量路径一致，因 py2chars_ 与词条无关，实际无差异，仅保语义完整）。
   usedIndex_ = false;
+  // Tier0 内存预算（计划 §2.4 项 4）：lex_ 已由上方全量 addLex 填满（热+冷词条都在，
+  // 冷词条只是延迟 indexOne），后台 loadColdChunk 补全读的是 lex_[i] 而非原始行。
+  // 因此 pendingRows_（全量 468k 行原始解析，32 位 ~16.5 MiB）在 finishFromTsv 后即冗余，
+  // 立即归还堆（swap 空 vector 真正释放，非 clear 只复位 size）。冷队列 coldPending_ 只存
+  // lex_ 下标（size_t，2~4 MiB），不重复驻留整行文本，32 位宿主 RAM 峰值显著下降。
+  std::vector<Row>().swap(pendingRows_);
   if (err) err->clear();
   return true;
 }
 
-// 改动4：load() 组合入口。prepare() 建小表 → 优先二进制 idx → 无损回退 tsv。
-// 关键表缺失（pinyin/words）仍按原语义返回 false 并把文件名写进 err。
+// 照老方案改热频词加载：后台分块补全冷词索引。调用方（abc_tip.cpp 后台线程）负责
+// 串行调用直至 coldDone()。
+// ── 锁饥饿修复（2026-12-10）──────────────────────────────────────────────
+// 旧实现整函数持 mu_，首块还在锁内读 7.36MB/46.7万行 tsv + 构造 46.8 万 HotColdRow
+// （秒级霸锁），后续 235 块每块 2000 条、块间立即重抢非公平锁 -> 前台 convert 饿死
+// ~8 秒（候选框卡死）。新实现：
+//   · 冷行构造（读文件 + 46.8 万行）在**不持 mu_** 下完成（buildHotColdRows）；
+//   · mu_ 只在「小粒度块处理」时短暂持有；块大小从 2000 降到 kColdChunkRows=256，
+//     单块持锁 <10ms；块间由调用方 yield，前台随时能插队拿锁。
+// ── 两种冷补全口径，按 usingHotFile_ 分派（0-diff 口径不变）────────────────
+//   · 全量 tsv 回退（usingHotFile_=false）：finishFromTsv 已 addLex 全部行，冷词下标在
+//     coldPending_；本函数逐条 indexOne（增量合并 ≡ 全量 buildIndex，0 diff）。
+//   · 热文件快路（usingHotFile_=true）：热行已同步 addLex+indexOne；冷行首块无锁构造后，
+//     逐块 addLex+indexOne。补完 lex_ 的 (text,type,w) 多重集与全量 tsv 路径逐条一致 -> 0 diff。
+static const size_t kColdChunkRows = 256;   // 单块持锁 <10ms（旧 2000 -> 前台饿死根因之一）
+
+void Engine::loadColdChunk(size_t n, std::string* err) {
+  if (err) err->clear();
+  // ── 阶段 A：热文件模式首块冷行构造 —— 全程不持 mu_ ────────────────────────
+  // buildHotColdRows 内部读全量 tsv + 构造 46.8 万行（秒级），自己只在最后 swap 时
+  // 短暂持锁。这里它在 mu_ 之外调用，前台 convert 在该秒级窗口内畅通无阻。
+  if (usingHotFile_ && !coldRowsBuilt_) {
+    buildHotColdRows(err);
+    if (err && !err->empty()) return;   // 读失败：本块不处理，错误已写明（不吞）
+  }
+  // ── 阶段 B：小粒度块处理 —— 短暂持 mu_ ──────────────────────────────────
+  const size_t chunk = std::min(n ? n : kColdChunkRows, kColdChunkRows);
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (usingHotFile_) {
+    if (!coldRowsBuilt_) return;   // 防御：构造未完成（并发保护见 buildHotColdRows）
+    const size_t limit = std::min(coldRows_.size(), coldRowCursor_ + chunk);
+    for (; coldRowCursor_ < limit; ++coldRowCursor_) {
+      const HotColdRow& r = coldRows_[coldRowCursor_];
+      const size_t before = lex_.size();
+      addLex(r.text, r.w, r.type);
+      if (lex_.size() == before) continue;   // 缺读音早退，与全量路径同口径
+      indexOne(lex_.size() - 1);
+    }
+    ++gen_;   // 词库索引变化 -> convert 小缓存失效（与全量路径 ++gen_ 语义一致）
+    if (coldRowCursor_ >= coldRows_.size()) {
+      coldDone_ = true;
+      std::vector<HotColdRow>().swap(coldRows_);  // 补完即释放（32 位 RAM 友好）
+      hotKeys_.clear();
+      coldRowCursor_ = 0;
+    }
+    return;
+  }
+  if (coldPending_.empty()) { coldDone_ = true; return; }
+  const size_t limit = std::min(coldPending_.size(), coldCursor_ + chunk);
+  for (; coldCursor_ < limit; ++coldCursor_)
+    indexOne(coldPending_[coldCursor_]);
+  ++gen_;   // 词库索引变化 -> convert 小缓存失效（与全量路径 ++gen_ 语义一致）
+  if (coldCursor_ >= coldPending_.size()) {
+    coldDone_ = true;
+    coldPending_.clear();   // 补完即释放冷行驻留（32 位 RAM 量化见实施计划 2.4 项 4）
+    coldCursor_ = 0;        // 复位游标，保持「cursor 恒 <= size」不变量；否则下方
+                            // coldPending() 的 size()-cursor 会在 size=0、cursor=N 时无符号下溢
+  }
+}
+
+size_t Engine::coldPending() const {
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (coldDone_) return 0;   // 补完即 0（诊断/probe 读 coldPending 不会拿到下溢垃圾值）
+  if (usingHotFile_) {
+    // 热文件模式：冷行懒构造（loadColdChunk 首块读全量 tsv 过滤）。未构造时返回哨兵 1，
+    // 让 TIP 层 g.engine.coldPending()>0 判据仍会 spawn 后台线程（实际数首块才落定）。
+    return coldRowsBuilt_ ? (coldRows_.size() - coldRowCursor_) : 1;
+  }
+  return coldPending_.size() - coldCursor_;
+}
+
+// 二轮热文件（2026-12-10）：后台一次性读全量 words/sentences.tsv，过滤掉已同步入 lex_ 的
+// 热行（hotKeys_），得到「全量行 − 热行」的冷行向量 coldRows_；并追加「外部未收录」的内置
+// seed（与全量 finishFromTsv 的 extText gate 口径逐条一致 -> 补完 0 diff）。仅在热文件模式、
+// loadColdChunk 首块调用（后台，不在首键同步路径）。口径要点：
+//   · 行序 = words 全量在前、sents 全量在后（与全量路径一致）-> 同 (text,type,w) 多重集；
+//   · 外部 text 集 extTexts 用**全量**行（非热行），seed gate 才不会把冷外部词误当内置补上
+//     （如「长城」w=1559 是冷外部词，必须以外部词频为准，不能用 seed 权重 100 顶掉它）。
+void Engine::buildHotColdRows(std::string* err) {
+  // ── 锁饥饿修复（2026-12-10）──────────────────────────────────────────────
+  // 全段**不持 mu_**：读 7.36MB words.tsv + 456KB sentences.tsv、linesOf 切分、
+  // 构造 46.8 万 HotColdRow —— 这是秒级操作，旧实现在 mu_ 内做，前台 convert 全饿死。
+  // 只读共享态：dataDir_/hotKeys_/pendingBuiltin_ 由 load()/tryHotFile() 在起后台线程之前
+  // 写完，之后到补完前无并发写（coldDone 时的 hotKeys_.clear 在阶段 B 持锁、发生在构造完成之后）。
+  // 构造进**局部** localRows，最后仅一次短暂持锁做 double-check + swap（微秒级）。
+  std::vector<HotColdRow> localRows;
+  std::unordered_set<std::string> extTexts;
+  bool readOk = true;
+  auto ingest = [&](const std::string& name, int type) {
+    std::string buf;
+    if (!readFile(dataDir_ + "/" + name, buf)) {
+      if (err) *err = "hot cold: 读不到 " + name;
+      readOk = false;
+      return;
+    }
+    for (const std::string& line : linesOf(buf)) {
+      const std::vector<std::string> f = tsv(line);
+      if (f.size() < 2 || f[0].empty()) continue;
+      long long w = 100;
+      try { w = std::stoll(f[1]); } catch (...) {}
+      extTexts.insert(f[0]);
+      const std::string key = std::to_string(type) + "\x1F" + f[0];
+      if (hotKeys_.count(key)) continue;   // 热行已同步入 lex_，跳过
+      localRows.push_back({f[0], w, type});
+    }
+  };
+  ingest("words.tsv", 1);
+  ingest("sentences.tsv", 2);
+  // 外部未收录的内置 seed（全量 finishFromTsv 用 extText gate 丢外部、留内置；此处同口径）。
+  for (const Lex& L : pendingBuiltin_) {
+    if (extTexts.count(L.text)) continue;
+    localRows.push_back({L.text, L.w, L.type});
+  }
+  if (!readOk) return;   // 读失败：不 swap、不置 coldRowsBuilt_，错误已写明（不吞）
+
+  // 仅此处短暂持锁：double-check 防并发重复构造（TIP 单后台线程，probe 可能多线程），
+  // 然后 swap。持锁时长 = 一次指针交换，微秒级，前台convert不受影响。
+  std::lock_guard<std::recursive_mutex> lk(mu_);
+  if (coldRowsBuilt_) return;
+  coldRows_.swap(localRows);
+  coldRowCursor_ = 0;
+  coldRowsBuilt_ = true;
+}
+
+
+// 改动4 + Tier0 热频词加载（照老方案，2026-12-10）+ 二轮热文件快路：load() 组合入口。
+// 默认 preferIndex_=false。优先级：
+//   ① 旧 idx 快路（仅显式 setPreferIndex(true)）：读 154MB abc.idx（v1 回退资产，保留不删）。
+//   ② 二轮热文件快路（默认）：prepare(parseLexRows=false) 只建小表（几十 ms 内）->
+//      tryHotFile() 读 data/tier0_hot.tsv 同步 addLex+indexOne 全部热行（Tier0，首键几十 ms）；
+//      冷行（全量 words/sentences − 热行 + 外部未收录内置 seed）交给后台 loadColdChunk()
+//      读全量 tsv 分块补全，补完 coldDone_ 后与全量 tsv 路径逐字段 0 diff。
+//   ③ 全量 tsv 回退路径：热文件缺失/损坏/阈值不匹配（或 setAllowHotFile(false)）->
+//      prepare(parseLexRows=true) 全量解析 + finishFromTsv()，1.2s 级降级，不报错。
+// 关键表缺失（pinyin）仍按原语义返回 false 并把文件名写进 err（热文件模式下 words/sentences
+// 缺失不阻断同步首键，退化为「只有热词」，后台补全兜底）。
 bool Engine::load(const std::string& dir, std::string* err) {
   std::lock_guard<std::recursive_mutex> lk(mu_);
-  const bool tablesOk = prepare(dir, nullptr);   // 内部再次加锁（recursive_mutex）
-  std::string idxErr;
-  bool idxOk = false;
-  if (tablesOk && preferIndex_) idxOk = loadIndex(dir + "/abc.idx", &idxErr);
-  if (!idxOk) finishFromTsv(nullptr);            // 缺表或 idx 不可用 -> tsv 路径
-  usedIndex_ = idxOk;
+  dataDir_ = dir;
+  usingHotFile_ = false;
 
-  ++gen_;   // P2：词库重载 -> convert 小缓存失效
+  if (preferIndex_) {
+    // ① 旧 idx 快路（回退资产，仅显式 setPreferIndex(true) 启用）：
+    // 全量解析小表 + 词库行后尝试映射/反序列化 154MB abc.idx；读失败无损回退全量 tsv 分档。
+    const bool tablesOk = prepare(dir, nullptr, /*parseLexRows=*/true);
+    std::string idxErr;
+    const bool idxOk = tablesOk && loadIndex(dir + "/abc.idx", &idxErr);
+    if (!idxOk) finishFromTsv(nullptr);      // idx 不可用 -> 全量 tsv 分档（Tier0 冷词后台补）
+    usedIndex_ = idxOk;
+    ++gen_;
+    if (err) {
+      if (pendingMissing_.empty()) {
+        *err = (!idxOk && !idxErr.empty()) ? std::string("abc.idx 回退: ") + idxErr : "";
+      } else {
+        std::string m = "缺少关键词库文件: ";
+        for (size_t i = 0; i < pendingMissing_.size(); ++i) {
+          if (i) m += ", ";
+          m += pendingMissing_[i];
+        }
+        m += "；已降级为内置 " + std::to_string(lex_.size()) + " 条，候选功能不完整";
+        *err = m;
+      }
+    }
+    return tablesOk;
+  }
+
+  // ② 二轮热文件快路（默认）：小表 + 热文件同步 Tier0（首键几十 ms），冷行后台补全。
+  const bool smallOk = prepare(dir, nullptr, /*parseLexRows=*/false);
+  std::string hotErr;
+  const bool hotOk = smallOk && tryHotFile(&hotErr);
+  if (hotOk) {
+    usingHotFile_ = true;
+    ++gen_;
+    if (err) *err = hotErr;   // 通常空
+    return true;             // 热行已同步建 Tier0 index_，首键即出候选；冷行后台 loadColdChunk 补
+  }
+  // ③ 全量 tsv 回退路径：热文件缺失/损坏/阈值不匹配（或 setAllowHotFile(false)）->
+  // 全量解析 words/sentences + finishFromTsv 分档（1.2s 级降级，不报错）。重跑 prepare
+  // （幂等重 seed + 全量词库行），缺关键表则 pendingMissing_ 非空、返回 false。
+  const bool tablesOk = prepare(dir, nullptr, /*parseLexRows=*/true);
+  if (pendingMissing_.empty())
+    finishFromTsv(nullptr);
+  usedIndex_ = false;
+  ++gen_;
   if (err) {
-    if (pendingMissing_.empty()) {
-      // O-1：把 idx 回退原因透传出去，供 TIP 层 ImeLogAlways 留下可查诊断。
-      // 只在表齐全（tsv 路径成功）时写；返回值语义不变，仍为 tablesOk。
-      if (!idxOk && !idxErr.empty()) *err = std::string("abc.idx 回退: ") + idxErr;
-      else err->clear();
-    } else {
+    if (pendingMissing_.empty())
+      *err = hotErr.empty() ? std::string("tier0_hot 回退全量 tsv") : hotErr;
+    else {
       std::string m = "缺少关键词库文件: ";
       for (size_t i = 0; i < pendingMissing_.size(); ++i) {
         if (i) m += ", ";
@@ -824,7 +1191,7 @@ bool Engine::load(const std::string& dir, std::string* err) {
       *err = m;
     }
   }
-  return tablesOk;   // 缺关键表 = 加载失败（调用方必须能看见）
+  return tablesOk && pendingMissing_.empty();
 }
 
 // ── 改动4A：二进制索引序列化 / 反序列化 / 校验 ─────────────────────────────
@@ -1790,7 +2157,14 @@ std::vector<Candidate> Engine::pureStroke(const std::string& digits, const char*
     }
     if (hit) pushCandidate(out, seen, kv.first, prefix + digits, 5, bonus);
   }
-  std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+  // 0-diff 关键（二轮热文件 2026-12-10）：纯笔形命中可达数千条且 score 多为 0，
+  // 若无 tiebreak，std::sort 对相等元素的选取顺序取决于 strokes_（unordered_map）
+  // 的迭代顺序；全量回退路径 prepare() 调用两次会改变该迭代顺序，导致截断到 300
+  // 时热文件快路与全量路径选出不同子集（u1/3 实测 diff=292/295）。用 text 全序做
+  // tiebreak，使「按分数截断」与 strokes_ 迭代顺序无关 -> 两路径逐位 0 diff。
+  std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) {
+    return a.score != b.score ? a.score > b.score : a.text < b.text;
+  });
   if (out.size() > 300) out.resize(300);  // 与 convert 的候选上限一致，短码前缀也尽量不丢字
   return out;
 }
@@ -2075,8 +2449,15 @@ size_t Engine::activeSegLen(const std::string& code, const Options& opt) const {
   return 1;
 }
 
+double Engine::maxConvertLockWaitMs() {
+  return g_maxConvertLockWaitMs.load(std::memory_order_relaxed);
+}
+void Engine::resetConvertLockWaitStats() {
+  g_maxConvertLockWaitMs.store(0.0, std::memory_order_relaxed);
+}
+
 std::vector<Candidate> Engine::convert(const std::string& raw, const Options& opt) const {
-  std::lock_guard<std::recursive_mutex> lk(mu_);
+  TimedLock lk(mu_);   // 锁饥饿可观测：记本次等锁耗时（后台补全期前台等待峰值）
   const bool upperI = !raw.empty() && raw[0] == 'I';
   std::string code = lower(raw);
   Options o = opt;
@@ -2294,7 +2675,7 @@ std::vector<Candidate> Engine::convert(const std::string& raw, const Options& op
 // 因此不会出现「只匹配后半段」的截断错误。
 std::vector<Candidate> Engine::convertLongest(const std::string& raw, const Options& opt,
                                               size_t* matchedLen) const {
-  std::lock_guard<std::recursive_mutex> lk(mu_);
+  TimedLock lk(mu_);   // 锁饥饿可观测（TIP 前台主入口之一）
   if (matchedLen) *matchedLen = 0;
   if (raw.empty()) return {};
 
@@ -2425,7 +2806,7 @@ std::vector<size_t> Engine::segmentBounds(const std::string& code,
 // 选词后余码 = code.substr(consumed)，因此段候选必须整段消费，绝不静默丢字母。
 std::vector<Candidate> Engine::convertSegment(const std::string& code, size_t segLen,
                                               const Options& opt) const {
-  std::lock_guard<std::recursive_mutex> lk(mu_);
+  TimedLock lk(mu_);   // 锁饥饿可观测（TIP 前台主入口之一）
   if (code.empty() || segLen == 0 || segLen > code.size()) return {};
   const std::string prefix = code.substr(0, segLen);
   const auto v = convert(prefix, opt);

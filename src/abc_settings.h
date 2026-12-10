@@ -31,6 +31,12 @@ struct AbcSettings {
     bool showSpSeg      = true;    // 状态栏显示：标准/双打段
     // ---- 词库 ----
     bool smartFreq      = true;    // 智能调频（按使用频率自动调整候选顺序）
+    // Tier0 热频词加载档位（照老方案，2026-12-10）：words/sentences 第 2 列词频 w>=阈值
+    // 的词条在 load 内同步建小 index_（热档），冷词由后台线程分块补全。默认 5000/5000
+    // = A 档推荐（12,676 条 → ~115K key，首键 ~67ms）。settings.ini 可覆盖（紧档 5000/8000、
+    // 宽档 3000/8000），不硬编码进业务逻辑；改动需重启生效（加载档位是启动期决定）。
+    int  hotWordMin    = 5000;     // 词（words.tsv）词频下限，w>=此值进热档
+    int  hotSentMin    = 5000;     // 句（sentences.tsv）词频下限，w>=此值进热档
     // ---- 高级 ----
     bool vMode          = true;    // v 模式（v 开头快速输入符号）
     bool iMode          = true;    // i 模式（中文数字）
