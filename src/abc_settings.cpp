@@ -241,6 +241,10 @@ const SettingItem kSetItems[] = {
     {L"showSpSeg",      1, 2, ID_AP_SEGSP,   0,            [](const AbcSettings& s){ return s.showSpSeg ? 1 : 0; },     [] (AbcSettings& s, int v) { s.showSpSeg = v != 0; }},
     // 词库
     {L"smartFreq",      1, 3, ID_DC_SMART,   0,            [](const AbcSettings& s){ return s.smartFreq ? 1 : 0; },     [] (AbcSettings& s, int v) { s.smartFreq = v != 0; }},
+    // Tier0 热频词加载档位（照老方案，2026-12-10）：无 UI 控件（page=-1，同 pageSize 先例），
+    // 仅 settings.ini 可覆盖；默认 5000/5000 = A 档推荐。取值域 [0,1000000]，非法回落 5000。
+    {L"hotWordMin",   5000, -1, 0,            0,            [](const AbcSettings& s){ return s.hotWordMin; },          [] (AbcSettings& s, int v) { s.hotWordMin = (v < 0 || v > 1000000) ? 5000 : v; }},
+    {L"hotSentMin",   5000, -1, 0,            0,            [](const AbcSettings& s){ return s.hotSentMin; },          [] (AbcSettings& s, int v) { s.hotSentMin = (v < 0 || v > 1000000) ? 5000 : v; }},
     // 高级
     {L"vMode",          1, 4, ID_AD_V,       0,            [](const AbcSettings& s){ return s.vMode ? 1 : 0; },         [] (AbcSettings& s, int v) { s.vMode = v != 0; }},
     {L"iMode",          1, 4, ID_AD_I,       0,            [](const AbcSettings& s){ return s.iMode ? 1 : 0; },         [] (AbcSettings& s, int v) { s.iMode = v != 0; }},
@@ -675,7 +679,7 @@ void LoadPageValues(int page)
     case 4:
         break;
     default:
-        break;   // 0-4 五页全覆盖，default 仅为 -Wswitch-default 兜底
+        break;   // 0-5 六页全覆盖，default 仅为 -Wswitch-default 兜底
     }
 }
 
