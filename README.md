@@ -137,6 +137,18 @@ build\build_all.bat
 > 已中性化占位符），当前安装走 `install.bat` / `installer.nsi` 动态取 DLL 路径，
 > 无需再手工导入这些 .reg。
 
+## v2.0.0（2026-12-10）—— 本版本更新
+
+| 修复/功能 | 说明 |
+|---|---|
+| 设置窗口新增「关于」页 | 设置面板第 6 页（常用/按键/外观/词库/高级/关于），含致敬朱守涛教授、设计初衷、授权说明、作者与日期 |
+| 全角数字/标点/字母上屏光标修复 | 修复按 Shift + 数字键输入全角数字时，光标不后移、后输入字符排在前面（`abc_tip.cpp` //collapse-to-end + SetSelection） |
+| Tier0 热频词加载（首键<100ms） | 启动时由 `data/tier0_hot.tsv` 建约 11.5 万 key 的热档小 index_（~67 ms），生僻字后台分块（256 条/块）补全；移除 151 MB `abc.idx` 映射 |
+| 锁饥饿（候选框卡顿）修复 | `buildHotColdRows()` 冷行无锁构造 + `reserve(6000000)` + 后台补全块间 `yield`，候选框恢复即时出窗 |
+| 双架构最终 DLL | `abc_ime.dll`（x64，4,261,796 B，SHA256 `bca078f9c3d980bf9542d55e4ee5954f81d1acd27cbe19f8d68e1570a669ca3c`）+ `abc_ime32.dll`（x86，3,641,474 B，SHA256 `e03b74846d868f8619bfbb4de0e17d0e8eb06cab6c98335bb6e8c223f3e5b341`） |
+
+> 安装包与说明：见 `dist/智能ABC风格输入法-安装包.exe`（4,133,022 B，SHA256 `47f666c47db25f7e24b9409d69285a162efb9d3ad6365b9aacf63609b72f42f6`）
+
 ---
 
 ## 词库来源（重要）
