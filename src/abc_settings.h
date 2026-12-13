@@ -11,7 +11,7 @@ struct AbcSettings {
     bool shuangpin      = false;   // 全拼 / 双打（初始状态，状态条仍可临时切换）
     int  pageSize       = 9;       // 每页候选词数：4 / 6 / 9
     bool startChinese   = true;    // 初始 中 / 英
-    bool startFull      = true;    // 初始 全 / 半角
+    bool startFull      = false;   // 初始 全 / 半角（默认半角）
     bool startCnPunct   = true;    // 初始 中文 / 英文标点
     // ---- 按键 ----
     int  cnToggleKey    = 0;       // 中英切换键：0=Shift 1=Ctrl
