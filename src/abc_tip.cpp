@@ -696,13 +696,11 @@ int CandPageBarHeight()
     return g_ui.candPages > 1 ? 22 : 0;
 }
 
-// 序号列宽：按「满 pageSize 页」位数统一度量（D-20261213-02），各页候选文本左
-// 边界对齐成一列且全页恒定——末页/短页序号更少也不收缩（1..N，N≤pageSize）。
+// 序号列宽：按本页最大序号度量，候选文本左边界统一对齐成一列
 int CandIndexWidth(HDC hdc)
 {
-    const int n = g_ui.candFullRows;
-    if (n <= 0) return 0;
-    return MeasureW(hdc, g_ui.fontSmall, std::to_wstring(n));
+    if (g_ui.candTexts.empty()) return 0;
+    return MeasureW(hdc, g_ui.fontSmall, std::to_wstring(g_ui.candTexts.size()));
 }
 
 int CandWindowWidth(HDC hdc)
@@ -713,15 +711,6 @@ int CandWindowWidth(HDC hdc)
     for (size_t i = 0; i < g_ui.candTexts.size(); ++i) {
         const int row = iw + 12 + MeasureW(hdc, g_ui.fontCand, g_ui.candTexts[i]);
         if (row > maxRow) maxRow = row;
-    }
-    // D-20261213-02 候选框宽度固定：不足满 pageSize 页时按固定占位行补齐度量，
-    // 条目减少/翻页时窗口宽度不收缩、不左右跳动；候选实际更长时仍按实际放宽
-    // （宽度只增不减，与 lastCandW 下限叠加）。
-    const int fullRows = g_ui.candFullRows;
-    if (fullRows > (int)g_ui.candTexts.size()) {
-        // 占位行：序号列 + 分隔 + 4 个中文字宽（全拼候选常见上界），定宽稳定
-        const int estW = iw + 12 + MeasureW(hdc, g_ui.fontCand, L"中中中中");
-        if (estW > maxRow) maxRow = estW;
     }
     int w = 24 + maxRow;
     if (g_ui.candPages > 1) {
@@ -2241,9 +2230,6 @@ void CTextService::RefreshCandidatePage()
         if (idx >= m_cands.size()) break;
         texts.push_back(Utf8ToWide(m_cands[idx].text));
     }
-    // D-20261213-02：满页行数 = pageSize。候选窗宽度/序号列按满页基准固定，
-    // 不足一页（末页或总数少于 pageSize）时不收缩、窗口不左右跳动。
-    g_ui.candFullRows = kPageSize;
     UiSetCandidates(texts, 0, m_page + 1, (int)totalPages);
     g_ui.candOwner = this;      // W8：记录候选归属，点选/翻页前校验
 }

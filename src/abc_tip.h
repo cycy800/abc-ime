@@ -103,10 +103,7 @@ struct UiState {
     // 上次认可锚点，避免候选窗随每次重绘跳动；真正移动光标才更新。
     POINT   placedCaret     = { 0, 0 };
     bool    hasPlacedCaret  = false;
-    // 候选窗按「满 pageSize 页」固定宽度（D-20261213-02）：条目不足一页时宽度不变，
-// 窗口不随条目数/翻页左右跳动；序号列按满页位数（最大 999 条 -> 3 位）统一度量。
-int     candFullRows    = 0;              // 候选窗满页行数（= pageSize，4/6/9）
-int     lastCandW       = 0;              // 候选窗宽度下限（本次显示期间只增不减）
+    int     lastCandW       = 0;              // 候选窗宽度下限（本次显示期间只增不减）
 
     // 状态条各分段命中区：kinds 对应 0=中/英 徽标，1=全角/半角，2=标点，3=方案
     std::vector<RECT> statusItems;
