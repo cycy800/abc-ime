@@ -998,7 +998,7 @@ static LRESULT CALLBACK UiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyMenu(menu);
                 PostMessageW(hwnd, WM_NULL, 0, 0);
                 if (cmd == 1)      AbcOpenSettingsWindow();
-                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v1.5.0\n\n"
+                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v2.0.0\n\n"
                     L"遵循智能 ABC 输入习惯的 x64 / x86 TSF 文字服务：\n"
                     L"全拼 · 简拼 · 混拼 · 双打 · 音形笔形 · v/i 模式 · 词频记忆 · 自造词\n\n"
                     L"复刻自智能 ABC 5.0（Windows 经典输入法）",
@@ -1141,18 +1141,22 @@ static LRESULT CALLBACK UiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         }
-        // 翻页箭头优先：避免最后一格候选的命中区略微越过 rightLimit 抢走点击
+        // 候选窗点选/翻页路由给「候选归属者」candOwner（而非 g_activeTip）。
+        // 候选窗显示的是 candOwner 产生的候选；焦点漂移/鼠标切窗可能让 g_activeTip
+        // 被 Deactivate 清空或指向另一实例，此时用 g_activeTip 路由会命中空指针或
+        // 错实例，导致「鼠标无法选择」。candOwner 在候选被隐藏时已清 null，
+        // 故候选隐藏时点击自然 no-op，不会误动作。
         if (PtInRect(&g_ui.candPrev, pt)) {
-            if (g_activeTip) g_activeTip->ClickCandPage(-1);
+            if (g_ui.candOwner) g_ui.candOwner->ClickCandPage(-1);
             return 0;
         }
         if (PtInRect(&g_ui.candNext, pt)) {
-            if (g_activeTip) g_activeTip->ClickCandPage(1);
+            if (g_ui.candOwner) g_ui.candOwner->ClickCandPage(1);
             return 0;
         }
         for (size_t i = 0; i < g_ui.candItems.size(); ++i) {
             if (PtInRect(&g_ui.candItems[i], pt)) {
-                if (g_activeTip) g_activeTip->ClickCandidate((int)i);
+                if (g_ui.candOwner) g_ui.candOwner->ClickCandidate((int)i);
                 break;
             }
         }
@@ -1547,11 +1551,15 @@ STDMETHODIMP CTextService::Deactivate()
 // 候选窗点选上屏：鼠标点在第 index 项上（当前页索引）
 void CTextService::ClickCandidate(int index)
 {
-    // W8：候选窗是进程级共享的，必须确认「点的是本实例产生的候选」，
-    // 否则多实例/切换文档时会把文字送进错误的应用。
-    if (g_ui.candOwner != this || g_activeTip != this) {
-        ImeLog("ClickCandidate ignored: owner=%p active=%p this=%p",
-               (void*)g_ui.candOwner, (void*)g_activeTip, (void*)this);
+    // W8：候选窗是进程级共享的，必须确认「点的是本实例产生的候选」。
+    // 点击由 UiWndProc 按 g_ui.candOwner 路由到归属实例，故此处只校验
+    // 归属（candOwner==this）即可——不再要求 g_activeTip==this。旧版同时要求
+    // g_activeTip==this：焦点漂移/多实例时 g_activeTip 被 Deactivate 清空或指向
+    // 另一实例，点选被拦截，表现为「鼠标无法选择」。candOwner 在候选隐藏时已清
+    // null，多实例串文档的风险由归属校验单独兜住，不靠 g_activeTip。
+    if (g_ui.candOwner != this) {
+        ImeLog("ClickCandidate ignored: owner=%p this=%p",
+               (void*)g_ui.candOwner, (void*)this);
         UiShow(true, !g_ui.codeText.empty(), false);
         return;
     }
@@ -1567,8 +1575,9 @@ void CTextService::ClickCandidate(int index)
 // 候选窗鼠标翻页：delta = -1 上一页 / +1 下一页。到头即停，不环绕。
 void CTextService::ClickCandPage(int delta)
 {
-    // W8：与点选同源校验，非本实例候选不接受翻页
-    if (g_ui.candOwner != this || g_activeTip != this) return;
+    // W8：与点选同源校验，非本实例候选不接受翻页（点击按 candOwner 路由，
+    // 只校验归属，不强求 g_activeTip==this，见 ClickCandidate 说明）。
+    if (g_ui.candOwner != this) return;
     if (!m_candShown || delta == 0) return;
     const int kPageSize = (g_set.pageSize >= 4 && g_set.pageSize <= 9) ? g_set.pageSize : 9;
     const int pages = (int)((m_cands.size() + kPageSize - 1) / kPageSize);
