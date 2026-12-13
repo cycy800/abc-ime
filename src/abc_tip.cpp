@@ -1339,6 +1339,7 @@ void UiShow(bool status, bool code, bool cand)
         // 清风定位基准：候选关闭即丢弃滞回锚点与宽度记忆，下次显示重新量。
         g_ui.hasPlacedCaret = false;
         g_ui.lastCandW = 0;
+        g_ui.candFullRows = 0;   // 与 lastCandW 对称：候选隐藏即丢弃满页行高记忆
     }
     if (!status && !code && !cand) ImeLogFlush();   // P6：窗口全隐藏时落盘内存日志
     UiReposition();

@@ -16,8 +16,17 @@
     "abc_tip.h UiState: 新增 candFullRows（满页行数=pageSize，4/6/9），与 lastCandW 同域。",
     "abc_tip.cpp RefreshCandidatePage(~2244): 唯一候选刷新点写入 g_ui.candFullRows=kPageSize。",
     "abc_tip.cpp CandWindowHeight(726): rows=max(candTexts.size(), candFullRows)，高度按满页定，不足时下方留白（绘制循环仍按实际条数画行，命中区只建实际行，留白区不响应点击）；candTexts 空时维持原 40 兜底不变。",
-    "宽度未改动：CandWindowWidth/CandIndexWidth/lastCandW 保持既有『宽度只增』语义。"
+    "宽度未改动：CandWindowWidth/CandIndexWidth/lastCandW 保持既有『宽度只增』语义。",
+    "评审落实：UiShow(!cand) 隐藏路径(abc_tip.cpp:1341 附近)补 g_ui.candFullRows=0，与 lastCandW 对称，防跨会话 pageSize 语义残留。"
   ],
+  "build_script_fix": {
+    "why": "源码 2026-12 迁移到 src/ 后 build/build_ime*.bat 仍用旧相对路径（abc_tip.cpp 在 build/ 下已不存在），两个 bat 端到端都跑不过。",
+    "changes": [
+      "build/build_ime32.bat: 查找顺序新增 C:/msys64/mingw32/mingw32（msys2 pacman 嵌套安装路径）优先于旧 C:/msys64/mingw32；源码引用改 %CD%\\..\\src 绝对路径；windres 预处理需同族 gcc 在 PATH（加 set PATH=%TC32%\\bin;...）；LIBDIR 探测降级（i686 msys2 布局库在 %TC32%\\lib，gcc 默认搜索路径兜底）。",
+      "build/build_ime.bat: 同样修 windres 相对路径失败与 src/ 引用（SRCROOT=%CD%\\..\\src），加 PATH 兜底。"
+    ],
+    "verification": "cmd //c build_ime.bat 与 build_ime32.bat 双架构端到端全通：abc_ime.dll 4261284 bytes(pei-x86-64) / abc_ime32.dll 3583238 bytes(pei-i386)，均含 v2.0.0.0 版本资源与 4 个 COM 导出（strings 核验）。"
+  },
   "build": {
     "x64": "build/abc_ime.dll 4261284 bytes - OK（含 32 位高度改动），4 个 COM 导出核验存在；仅 abc_core.cpp 既有 2 个 -Wunused 警告。工具链 C:/msys64/mingw64 gcc 16.1.0。",
     "i686": "build/abc_ime32.dll 3583238 bytes - 已重编成功（爸爸批准装 i686 工具链）：msys2 pacman 装 mingw-w64-i686-gcc 16.2.0 + mingw-w64-i686-binutils，工具链落在 C:/msys64/mingw32/mingw32/bin/（注意嵌套一层 mingw32\\，旧符号链接 %LOCALAPPDATA%\\abc-build\\mgw32 -> /d/智能ABC/mingw32/mingw32 已失效）。32 位 windres 生成资源，4 个 COM 导出核验存在，仅有既有 stdcall-fixup/unused 警告。双架构产物与源码（含高度固定改动）一致。"
@@ -38,7 +47,7 @@
   "remaining_risks": [
     "高度固定后候选窗恒为满页高：pageSize=9 时末页 1-8 条均占 9 行高，视觉上偏空（爸爸已明确要此行为，非风险仅提示）。",
     "高分屏 candH 超限收缩逻辑（UiReposition ~1434: candH>availH-codeH-40 时收缩）仍保留，极端小屏会破满高固定——属既有安全兜底，正常桌面不触发。",
-    "i686 工具链装在 C:/msys64/mingw32/mingw32/（嵌套路径）：build/build_ime32.bat 的查找顺序（mgw32 -> project mingw32 -> C:/msys64/mingw32 -> C:/mingw32 -> PATH）找不到嵌套层，直接跑 build_ime32.bat 会报 nogxx。后续构建需 TC32=C:/msys64/mingw32/mingw32 或给 %LOCALAPPDATA%\\abc-build\\mgw32 重建指向该嵌套目录的符号链接。",
+    "i686 工具链装在 C:/msys64/mingw32/mingw32/（嵌套一层）：build/build_ime32.bat 查找顺序已加该路径（优先于旧 C:/msys64/mingw32），bat 已端到端验证通过；若脱离 bat 直接命令行构建需设 TC32=C:/msys64/mingw32/mingw32。",
     "建议虚拟桌面目检：pageSize=9 末页 3 条高度不变、翻页过程不上下跳动、ni→n 简拼候选数变化高度稳定。"
   ],
   "final_decision": {
