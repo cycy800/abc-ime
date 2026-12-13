@@ -222,7 +222,7 @@ const SettingItem kSetItems[] = {
     {L"shuangpin",      0, 0, ID_SP_SHUANG,  ID_SP_FULL,   [](const AbcSettings& s){ return s.shuangpin ? 1 : 0; },    [] (AbcSettings& s, int v) { s.shuangpin = v != 0; }},
     {L"pageSize",       9, -1, 0,            0,            [](const AbcSettings& s){ return s.pageSize; },             [] (AbcSettings& s, int v) { s.pageSize = (v == 4 || v == 6 || v == 9) ? v : 9; }},
     {L"startChinese",   1, 0, ID_ST_CHINESE, ID_ST_ENGLISH,[](const AbcSettings& s){ return s.startChinese ? 1 : 0; },  [] (AbcSettings& s, int v) { s.startChinese = v != 0; }},
-    {L"startFull",      1, 0, ID_ST_FULL,    ID_ST_HALF,   [](const AbcSettings& s){ return s.startFull ? 1 : 0; },     [] (AbcSettings& s, int v) { s.startFull = v != 0; }},
+    {L"startFull",      0, 0, ID_ST_FULL,    ID_ST_HALF,   [](const AbcSettings& s){ return s.startFull ? 1 : 0; },     [] (AbcSettings& s, int v) { s.startFull = v != 0; }},
     {L"startCnPunct",   1, 0, ID_ST_CNP,     ID_ST_ENP,    [](const AbcSettings& s){ return s.startCnPunct ? 1 : 0; }, [] (AbcSettings& s, int v) { s.startCnPunct = v != 0; }},
     // 按键
     {L"cnToggleKey",    0, 1, ID_KK_CTRL,    ID_KK_SHIFT,  [](const AbcSettings& s){ return s.cnToggleKey; },           [] (AbcSettings& s, int v) { s.cnToggleKey = v == 1 ? 1 : 0; }},
