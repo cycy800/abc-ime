@@ -84,10 +84,11 @@ def main(root: str):
 
     changed = []          # (字, 改前, 改后, 规则)
     kou_review = []       # (字, 现码)  非8疑似含口
-    n_r1 = n_r2 = n_r3 = n_r4 = 0
 
+    # 先一遍：应用改码（规则确定性、幂等）。
     out_lines = []
     seen_chars = set()
+    applied_codes = {}    # 字 -> 应用后的码
     for ln in raw_lines:
         if not ln.strip():
             out_lines.append(ln)
@@ -99,35 +100,38 @@ def main(root: str):
         ch, code = parts[0], parts[1]
         seen_chars.add(ch)
         new, tags = recode(code)
-        is_r1 = any(t.startswith("R1") for t in tags)
-        is_r2 = any(t.startswith("R2") for t in tags)
-        is_r3 = any(t.startswith("R3") for t in tags)
-        is_r4 = any(t.startswith("R4") for t in tags)
-        if is_r1:
-            n_r1 += 1
-        if is_r2:
-            n_r2 += 1
-        if is_r3:
-            n_r3 += 1
-        if is_r4:
-            n_r4 += 1
         if new != code:
-            rule = "+".join(tags) if tags else "R1"
-            changed.append((ch, code, new, rule))
+            changed.append((ch, code, new, "+".join(tags)))
             out_lines.append(f"{ch}\t{new}")
+            applied_codes[ch] = new
         else:
             out_lines.append(ln)
-            # 非8疑似含口 -> 审查清单
-            if ch in KOU_SUSPECT and not code.startswith("8") and not is_r4:
-                kou_review.append((ch, code))
+            applied_codes[ch] = code
+
+    # 二遍（确定性口径）：待审名单只看 KOU_SUSPECT ∩ 词库，按「应用后码值」判 8 头，
+    # 不依赖本轮 changed 数 => 第 1 跑（改码进行中）与第 2 跑（changed=0）输出恒同。
+    # 二跑时 applied_codes 就是现状码值，12 字改码与否不影响该名单口径。
+    for ch in KOU_SUSPECT:
+        if ch not in seen_chars:
+            continue
+        cur = applied_codes[ch]
+        if not cur.startswith("8"):
+            kou_review.append((ch, cur))
 
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out_lines) + ("\n" if raw_lines and raw_lines[-1] == "" else ""))
 
     # 审查清单统一由 gen_review.py（基于 .bak 备份 diff）生成，
     # 本脚本只管改码，避免幂等第 2 跑（changed=0）把清单覆盖成空。
+    from collections import Counter
+    hit = Counter()
+    for ch, code, new, rule in changed:
+        for p in rule.split("+"):
+            hit[p] += 1
+
     print(f"[recode] total={len(raw_lines)} changed={len(changed)}")
-    print(f"[recode] R1截断4位命中={n_r1} R2口8命中={n_r2} R3士杀7命中={n_r3} R4宀44命中={n_r4}")
+    print("[recode] " + (" ".join(f"{k}命中={v}" for k, v in hit.most_common())
+                       or "无命中（幂等二跑，changed=0 属正常）"))
     print(f"[recode] 非8疑似含口待审={len(kou_review)}（清单见 gen_review.py 产出）")
 
 

@@ -1,0 +1,91 @@
+{
+  "task": "D-20261213-04",
+  "project": "智能abc (abc_tip TSF 输入法)",
+  "owner": "dongyu",
+  "date": "2026-12-13",
+  "base": "D-20261213-03 commit e58fc0e 之上",
+  "summary": "四规则改码(辶/廴后缀124字)+引擎词频tiebreak(3164 长居首)+双架构重编+NSIS v2.0.1 重打。规则A(12字改8头)爸爸中途撤销,维持现状。2 nit 修复(recode_strokes 二跑一致性 / gen_review 尾部名单)。",
+
+  "rules": {
+    "A_12字改8头": {
+      "status": "撤销——爸爸中途新指示,和/台/古/召/句/可/右/叵/名/周/高/商 维持现状,不改 8 头,recode_kou_12.txt 不生成",
+      "current_code_base_line": {
+        "和":"3738","台":"648","古":"78","召":"538","句":"358","可":"158","右":"138","叵":"168","名":"3548","周":"3571","高":"4182","商":"4143",
+        "田(囗框非口,不动)":"2571","同(冂框非口,不动)":"2518","吉(R3族,现状)":"718","喆(R3族,现状)":"7187","嘉(R3族,现状)":"7185","壴(R3族,现状)":"7184"
+      }
+    },
+    "B_辶廴后缀": {
+      "命中数": 124,
+      "构成": "辶区451前缀107 + 廴廷/建51前缀2 + 辶区尾部15行(遵遷選遺遼遽避邀邁邂還邇邈邊邋邏,区內451前缀) + 巡(2034行阜部独立条目)",
+      "口径": "辶(3笔=451)与廴(2笔=51)作后缀组件排码末,内部笔画前置: 旧码451X -> X451; 旧码51XX -> XX51",
+      "逐条校验": "124 条全部 = 旧码末位内部笔画 + 部件笔画(451/51), 与规则不符=0, 无越规则误改",
+      "撞码组_靠候选消歧": {"1451":20,"3451":36,"4451":17,"5451":15,"7451":13,"8451":10,"2451":8,"6451":4},
+      "跳过_笔画巧合非部件": "良/房/扁/户/郎/雇 等 451 前缀无辶部件字一律不改; 異(8772)51前缀非廴起笔序列, 排除待爸爸定夺",
+      "样例20": "达4511->1451 迁4513->3451 迅4516->6451 过4511->1451 这4514->4451 进4517->7451 退4515->5451 递4514->4451 通4515->5451 遥4513->3451 道4514->4451 避4515->5451 還4518->8451 邏4518->8451 邈4513->3451 邋4516->6451 廷5137->3751 建5151->5511 巡4512->2451"
+    },
+    "C_毓长词频优先": {
+      "现状": "3164 码池 {毓,长}, text tiebreak(毓<长) 使毓居首; 爸爸拍板改词频优先",
+      "实现": "src/abc_core.cpp 新增 textTieFreq(freqRankOf/kFreqOrder 复用, 不新建表): 在常用字频表内的字名次小者排前, 表外视为+inf 垫后; 注入 sortCandidates/scoreDesc/sortWordsScoreFirst 三比较器的 text 兜底 + pureStroke 内部排序",
+      "结果": "长 在 kFreqOrder 表内、毓 不在 -> 3164 首位变「长」",
+      "测试断言": "tests/verify_purestroke.cpp:61/75 『3164 首位=长』断言(D-03 遗留待爸爸定夺项)已由 毓->长, verify_purestroke FAIL 由 3->1(剩 音形混拼 d8n3 既有项, 非改码引入)"
+    },
+    "D_300截断": {
+      "决定": "维持 abc_core.cpp:2188 的 300 上限, 不改",
+      "u44池说明": "u44 池 650 字>300, 截断后 tier0 词首字 8 个(空/突/资/状/酒/清/湖/觉)被埋在首300之外, 需翻页/续输消歧; 家/实/将/宽 等高频字在首300未受损, 属可接受(爸爸拍板)"
+    }
+  },
+
+  "nit_fixes": [
+    "recode_strokes.py: 首跑12/二跑18 不一致 -> 改为二遍按 KOU_SUSPECT∩词库+现状码值判8头, 两跑恒输出 待审=18",
+    "gen_review.py: verdict 声称『recode_review 尾部18字名单』但原文件无 -> 补写 18 字(古句召可台右叵吉同名周和商喆嘉壴田高)到 recode_review_D-20261213-03.txt 尾部"
+  ],
+
+  "changed_files": [
+    "data/strokes.tsv（改码 124 行: 辶/廴 后缀重排）",
+    "src/abc_core.cpp（规则C textTieFreq 词频 tiebreak）",
+    "src/abc_tip.cpp（版本对话框 v2.0.0->v2.0.1）",
+    "src/abc_ime.rc（FileVersion/ProductVersion 2.0.0.0->2.0.1.0）",
+    "installer/installer.nsi（NSIS 版本 2.0.0.0->2.0.1.0 + OutFile v2.0.1）",
+    "tests/verify_purestroke.cpp（3164 首位断言 毓->长）",
+    "recode_chn.py（规则B 辶/廴 改码脚本, 幂等可重跑）",
+    "recode_chn_dryrun.txt（规则B dryrun 清单）",
+    "recode_review_D-20261213-04.txt（124 条抽检清单）",
+    "recode_strokes.py（nit1 二跑一致性修复）",
+    "gen_review.py（nit2 尾部名单补齐）",
+    "recode_review_D-20261213-03.txt（nit2 尾部18字名单）"
+  ],
+
+  "build": {
+    "x64": "build/abc_ime.dll 4263117 bytes OK（C:/msys64/mingw64 g++16.1.0）",
+    "i686": "build/abc_ime32.dll 3586248 bytes OK（嵌套工具链 C:/msys64/mingw32/mingw32 i686-w64-mingw32-g++ 16.2.0, 仅既有 stdcall-fixup 警告）",
+    "note": "双架构 DLL 已含全部改码 + 词频 tiebreak; 安装/注册由爸爸手工执行"
+  },
+
+  "tests": {
+    "compile_run": "27/27 verify_*.cpp 编译并运行通过",
+    "fail_distribution": {"dad_text":17,"features":12,"index":1,"logic":1,"longest":3,"purestroke":1,"seg":1},
+    "vs_D03": "dad_text/features/index/logic/longest/seg 与 D-03 基线逐项相同(既有, 非改码引入); purestroke 由 D-03 的 3 -> 现 1, 系规则C 修复 3164 两项的收益, 剩余 1 项(音形混拼 d8n3)为 D-03 前既有基线",
+    "no_new_regression": "无新增 FAIL"
+  },
+
+  "nsis": {
+    "file": "dist/abc-ime-installer-v2.0.1.exe",
+    "bytes": 4116304,
+    "toolchain": "toolchain/nsis/nsis-3.10/makensis.exe (NSIS 3.10)",
+    "note": "自带卸载, 版本 2.0.1.0, 含全部改码; 旧 v2.0.0 包被取代"
+  },
+
+  "redline_respected": ["未 regsvr32 / 未注册 / 未安装 / 未碰注册表 / 未进虚拟机; 仅产出 DLL + NSIS 安装包"],
+
+  "remaining_risks": [
+    "规则B 撞码组最大 3451=36字、1451=20字: 靠候选消歧(爸爸已拍板允许撞码); 短码前缀候选顶 300 上限, 超 300 的字需翻页/续输",
+    "異(8772) 51 前缀来源非廴起笔序列, 本轮未改, 待爸爸定夺是否含廴",
+    "良/郎/雇/顧/鴦/鸯 等 451 前缀但无辶部件的字保持原码(笔画巧合), 未误改",
+    "recode_chn.py 幂等: apply 后 451/51 前缀已消失, 二跑命中=0(仅 建 5151 自身 51 前缀 no-op)"
+  ],
+
+  "final_decision": {
+    "overall": "pass_pending_review",
+    "note": "改码+引擎+双架构+NSIS 全部落地且可复跑; 产物走东小猫评审 + 东瑶终裁(抽检用 recode_review_D-20261213-04.txt)"
+  }
+}

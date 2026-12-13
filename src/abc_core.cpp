@@ -1621,6 +1621,16 @@ void Engine::pushCandidate(std::vector<Candidate>& out,
   out.push_back(c);
 }
 
+// 词频优先的 text 兜底（D-20261213-04 规则C）：同分重码字里高频字排前。
+// 复用已有词频表基础设施 freqRankOf/kFreqOrder（不新建独立表）：在表内的字
+// 名次越小越靠前，表外字名次视为 +inf 排在所有有频字之后；同频再退回 text 全序
+// （保持 0-diff）。例：3164 重码 {毓,长}——长 在常用字频表内、毓 不在，长 居首。
+static bool textTieFreq(const Candidate& a, const Candidate& b) {
+  const int ra = freqRankOf(a.text), rb = freqRankOf(b.text);
+  const int ka = (ra < 0 ? 9999 : ra), kb = (rb < 0 ? 9999 : rb);
+  if (ka != kb) return ka < kb;
+  return a.text < b.text;
+}
 // 词组的排序：同 type 内优先词长（4字>3字>2字>1字），再按分，再按字。
 static bool sortCandidates(const Candidate& a, const Candidate& b) {
   auto pri = [](int t) -> int {
@@ -1637,13 +1647,13 @@ static bool sortCandidates(const Candidate& a, const Candidate& b) {
     if (la != lb) return la > lb;
   }
   if (a.score != b.score) return a.score > b.score;
-  return a.text < b.text;
+  return textTieFreq(a, b);   // D-04 规则C：同分词频优先，再 text
 }
 // 只要分数：单音节码下「单字频率优先」是已经排好序的局部顺序，
 // 按 type 排序的重叠会把它打乱（比如把同码的二字词压到「的」之上）。
 static bool scoreDesc(const Candidate& a, const Candidate& b) {
   if (a.score != b.score) return a.score > b.score;
-  return a.text < b.text;
+  return textTieFreq(a, b);   // D-04 规则C：同分词频优先，再 text
 }
 // 多音节长码的词组排序：先 score（词频 + 码覆盖率），再词长。
 // 避免"十一个"这类吃中间碎片的词霸榜，把覆盖率最高/词频最高的真词排在前面。
@@ -2162,8 +2172,18 @@ std::vector<Candidate> Engine::pureStroke(const std::string& digits, const char*
   // 的迭代顺序；全量回退路径 prepare() 调用两次会改变该迭代顺序，导致截断到 300
   // 时热文件快路与全量路径选出不同子集（u1/3 实测 diff=292/295）。用 text 全序做
   // tiebreak，使「按分数截断」与 strokes_ 迭代顺序无关 -> 两路径逐位 0 diff。
+  // tiebreak 三级（D-20261213-04 规则C，词频优先）：
+  //   1. score/bonus（精确码 300 优先）；
+  //   2. 词频表 kFreqOrder 名次（freqRankOf，已有基础设施直接扩展）——重码字里
+  //      高频字排前，如 3164 重码 {毓,长}：长 在常用字频表内、毓 不在，长 居首；
+  //      查无者名次视为 +inf，排在所有有频字之后；
+  //   3. text 全序（保证 0-diff：截断 300 与 strokes_ 迭代顺序无关）。
   std::sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) {
-    return a.score != b.score ? a.score > b.score : a.text < b.text;
+    if (a.score != b.score) return a.score > b.score;
+    const int ra = freqRankOf(a.text), rb = freqRankOf(b.text);
+    const int ka = (ra < 0 ? 9999 : ra), kb = (rb < 0 ? 9999 : rb);
+    if (ka != kb) return ka < kb;
+    return a.text < b.text;
   });
   if (out.size() > 300) out.resize(300);  // 与 convert 的候选上限一致，短码前缀也尽量不丢字
   return out;
@@ -2487,6 +2507,8 @@ std::vector<Candidate> Engine::convert(const std::string& raw, const Options& op
 
   std::vector<Candidate> out;
   bool        strokeCode = false;   // 本次编码是否带音形笔形数字
+  bool        pureStrokeOrdered = false;  // D-20261213-04 规则C：纯笔形候选已按
+                                          // （score→词频→text）排好序，最终排序保留
   std::string strokeCheckCode;      // 校验用的编码（双打下为解码后的全拼）
   std::vector<Candidate> mixedOnly; // 只看音形解析这一路的候选（兜底用）
   std::vector<std::string> pysyy;   // P1：plain 的音节切分，最终排序复用
@@ -2525,7 +2547,10 @@ std::vector<Candidate> Engine::convert(const std::string& raw, const Options& op
     // 同一通路；候选提示用空前缀（显示实际敲的数字，不误导成 u 前缀）。
     // 不设 strokeCode——纯笔形不是逐字音形描述，不该套整码硬约束过滤。
     // 开关关闭（默认）时 out 保持空，与原先 return {} 完全一致。
-    if (o.pure_stroke && !code.empty()) out = pureStroke(code, "");
+    if (o.pure_stroke && !code.empty()) {
+      out = pureStroke(code, "");
+      pureStrokeOrdered = true;
+    }
   } else {
     plain = code;
     if (o.shuangpin) {
@@ -2644,10 +2669,18 @@ std::vector<Candidate> Engine::convert(const std::string& raw, const Options& op
   // 三段实输最长 4 音节，长码分支不落在任何已验证编码上。
   // W25：双拼下用解码后的 plain 计算音节数（raw code 不是拼音，切不出音节）
   // P1：纯字母路径已算过 pysyy，这里直接复用，不再重复 splitPinyin。
-  if (pysyy.empty() && plain.size() > 1) pysyy = splitPinyin(plain);
-  const size_t sylN = pysyy.empty() ? splitPinyin(plain).size() : pysyy.size();
-  const SortMode mode = sortModeOf(plain, sylN);
-  std::sort(out.begin(), out.end(), CandidateCmp{mode});
+  if (pureStrokeOrdered) {
+    // D-20261213-04 规则C：纯笔形候选已在 pureStroke 内按
+    // score/bonus → 词频 kFreqOrder（freqRankOf）→ text 排好序，
+    // 末尾的统一重排（CandidateCmp 无词频级）会覆盖词频 tiebreak，
+    // 使重码字（如 3164={毓,长}）回到 text 全序、高频字 长 被埋。
+    // 纯笔形是单字池，保持 pureStroke 的顺序，跳过该重排。
+  } else {
+    if (pysyy.empty() && plain.size() > 1) pysyy = splitPinyin(plain);
+    const size_t sylN = pysyy.empty() ? splitPinyin(plain).size() : pysyy.size();
+    const SortMode mode = sortModeOf(plain, sylN);
+    std::sort(out.begin(), out.end(), CandidateCmp{mode});
+  }
   // 以词定字（智能 ABC 的 [ / ]）：从最高分的那个词里取首字或尾字，
   // 只出一个单字候选——不是把每个词的首字都列出来让用户挑。
   if ((o.take_first || o.take_last) && !out.empty()) {

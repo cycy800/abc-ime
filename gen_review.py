@@ -75,8 +75,18 @@ def main(root):
         f.write("字\t改前码\t改后码\t规则来源\n")
         for ch, oc, nc, rule in sorted(changed, key=lambda x: (x[0])):
             f.write(f"{ch}\t{oc}\t{nc}\t{rule}\n")
+        # 尾部名单：非8疑似含口 18 字（verdict_D-20261213-03 声称的「recode_review
+        # 尾部名单」——nit 修复：此前文件尾部实际无此名单，此处补齐）。
+        # 口径与 recode_strokes.py 二遍一致：KOU_SUSPECT ∩ 词库、按现状码值判非 8 头。
+        cur8 = {c: v for c, v in new.items()}
+        tail = [c for c in sorted(rs.KOU_SUSPECT)
+                if c in cur8 and not cur8[c].startswith("8")]
+        f.write("\n# 尾部名单：非 8 头疑似含口待审（recode_strokes.KOU_SUSPECT ∩ 词库，按现状码值）\n")
+        f.write("# 字\t现码\n")
+        for c in tail:
+            f.write(f"{c}\t{cur8[c]}\n")
 
-    print(f"[review] changed={len(changed)} -> {out}")
+    print(f"[review] changed={len(changed)} tail_list={len(tail)} -> {out}")
     for k, v in stat.most_common():
         print(f"   {k}={v}")
     # 抽样打印 20 条样例
