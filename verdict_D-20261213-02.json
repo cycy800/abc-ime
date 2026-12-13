@@ -1,0 +1,47 @@
+{
+  "task": "D-20261213-02",
+  "project": "智能abc (abc_tip TSF 输入法)",
+  "owner": "dongyu",
+  "date": "2026-12-13",
+  "requirement": "候选词框在不足满 pageSize 条（如 pageSize=9 但仅 3 条候选）时，候选框长度（竖直方向高度）不得变化：高度按满 pageSize 行固定，条目少时下方留白，翻页/候选数变化时窗口不上下跳动。宽度按既有 lastCandW『宽度只增』逻辑不变（爸爸 2026-12-13 纠偏：固定的是长度/高度，非宽度）。",
+  "rework_note": "首轮误读为『宽度固定』，已 git revert 宽度方案（revert 4b34e6c/236d089），按纠偏改为高度固定。宽度相关代码（CandWindowWidth/CandIndexWidth/lastCandW）保持原样未动。",
+  "changed_files": [
+    "src/abc_tip.h",
+    "src/abc_tip.cpp"
+  ],
+  "root_cause": [
+    "CandWindowHeight(src/abc_tip.cpp:726) = 10 + candTexts.size()*RowH + PageBarH，随当前页条数线性变矮：pageSize=9 末页仅 3 条时高度缩水 6 行，翻页/候选数变化窗口上下跳动。"
+  ],
+  "fix": [
+    "abc_tip.h UiState: 新增 candFullRows（满页行数=pageSize，4/6/9），与 lastCandW 同域。",
+    "abc_tip.cpp RefreshCandidatePage(~2244): 唯一候选刷新点写入 g_ui.candFullRows=kPageSize。",
+    "abc_tip.cpp CandWindowHeight(726): rows=max(candTexts.size(), candFullRows)，高度按满页定，不足时下方留白（绘制循环仍按实际条数画行，命中区只建实际行，留白区不响应点击）；candTexts 空时维持原 40 兜底不变。",
+    "宽度未改动：CandWindowWidth/CandIndexWidth/lastCandW 保持既有『宽度只增』语义。"
+  ],
+  "build": {
+    "x64": "build/abc_ime.dll 4261284 bytes - OK（含 32 位高度改动），4 个 COM 导出核验存在；仅 abc_core.cpp 既有 2 个 -Wunused 警告。工具链 C:/msys64/mingw64 gcc 16.1.0。",
+    "i686": "build/abc_ime32.dll 3583238 bytes - 已重编成功（爸爸批准装 i686 工具链）：msys2 pacman 装 mingw-w64-i686-gcc 16.2.0 + mingw-w64-i686-binutils，工具链落在 C:/msys64/mingw32/mingw32/bin/（注意嵌套一层 mingw32\\，旧符号链接 %LOCALAPPDATA%\\abc-build\\mgw32 -> /d/智能ABC/mingw32/mingw32 已失效）。32 位 windres 生成资源，4 个 COM 导出核验存在，仅有既有 stdcall-fixup/unused 警告。双架构产物与源码（含高度固定改动）一致。"
+  },
+  "tests": {
+    "engine_verify": "27 个 verify_*.cpp 全部编译成功（tests/ 下 -I.. -I../src + ../src/abc_core.cpp）并运行：PASS=20，7 个 FAIL 逐项与 verdict_D-20261213-01 基线一致（verify_dad_text rc=17 未命中 / verify_features rc=12 / verify_index rc=1 / verify_logic rc=1 教育部词库 / verify_longest rc=1 FAIL=3 / verify_purestroke rc=1 / verify_seg rc=1 FAIL=1）。本轮只动 UI 层 abc_tip，单测只链接 abc_core，无引擎回归。",
+    "ui_layer": "候选窗高度属 UI 层无独立单测；逻辑核验：candFullRows 唯一写点 RefreshCandidatePage；末页 3/9 条时高度=满 9 行+翻页条，下方留白；满页时行为与旧版完全一致；candTexts 空（隐藏前一刻）走 40 兜底；绘制/命中区仍只覆盖实际条数，留白区点击不生效。"
+  },
+  "redline_respected": [
+    "未 regsvr32 / 未注册 / 未安装输入法 / 未碰注册表 / 未进虚拟机。",
+    "安装 i686 编译器工具链（mingw-w64-i686-gcc 16.2.0，装到 C:/msys64/mingw32）为爸爸明确批准的例外，非输入法注册。"
+  ],
+  "commits": [
+    "4b0f555 Revert style 4b34e6c（宽度方案注释）",
+    "f191601 Revert 236d089（宽度固定方案，verdict 02 旧版随之删除）",
+    "<本次 commit> fix(tip): ②候选框长度(高度)按满 pageSize 固定 + verdict_D-20261213-02.json（高度版）"
+  ],
+  "remaining_risks": [
+    "高度固定后候选窗恒为满页高：pageSize=9 时末页 1-8 条均占 9 行高，视觉上偏空（爸爸已明确要此行为，非风险仅提示）。",
+    "高分屏 candH 超限收缩逻辑（UiReposition ~1434: candH>availH-codeH-40 时收缩）仍保留，极端小屏会破满高固定——属既有安全兜底，正常桌面不触发。",
+    "i686 工具链装在 C:/msys64/mingw32/mingw32/（嵌套路径）：build/build_ime32.bat 的查找顺序（mgw32 -> project mingw32 -> C:/msys64/mingw32 -> C:/mingw32 -> PATH）找不到嵌套层，直接跑 build_ime32.bat 会报 nogxx。后续构建需 TC32=C:/msys64/mingw32/mingw32 或给 %LOCALAPPDATA%\\abc-build\\mgw32 重建指向该嵌套目录的符号链接。",
+    "建议虚拟桌面目检：pageSize=9 末页 3 条高度不变、翻页过程不上下跳动、ni→n 简拼候选数变化高度稳定。"
+  ],
+  "final_decision": {
+    "overall": "pass"
+  }
+}

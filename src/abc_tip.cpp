@@ -726,7 +726,11 @@ int CandWindowWidth(HDC hdc)
 int CandWindowHeight(HDC hdc)
 {
     if (g_ui.candTexts.empty()) return 40;
-    return 10 + (int)g_ui.candTexts.size() * CandRowHeight(hdc) + CandPageBarHeight();
+    // D-20261213-02 候选框长度（高度）固定：按满 pageSize 行定高，条目不足时
+    // 下方留白、窗口不随条目数变矮，翻页/候选数变化时不上下跳动。
+    int rows = (int)g_ui.candTexts.size();
+    if (g_ui.candFullRows > rows) rows = g_ui.candFullRows;
+    return 10 + rows * CandRowHeight(hdc) + CandPageBarHeight();
 }
 }  // namespace
 
@@ -2230,6 +2234,9 @@ void CTextService::RefreshCandidatePage()
         if (idx >= m_cands.size()) break;
         texts.push_back(Utf8ToWide(m_cands[idx].text));
     }
+    // D-20261213-02：满页行数 = pageSize。候选窗高度按满页基准固定，
+    // 末页/短页（条目不足 pageSize）下方留白、窗口不变矮、不上下跳动。
+    g_ui.candFullRows = kPageSize;
     UiSetCandidates(texts, 0, m_page + 1, (int)totalPages);
     g_ui.candOwner = this;      // W8：记录候选归属，点选/翻页前校验
 }

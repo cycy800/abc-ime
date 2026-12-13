@@ -104,6 +104,7 @@ struct UiState {
     POINT   placedCaret     = { 0, 0 };
     bool    hasPlacedCaret  = false;
     int     lastCandW       = 0;              // 候选窗宽度下限（本次显示期间只增不减）
+    int     candFullRows    = 0;              // 满页行数（= pageSize，4/6/9）：候选窗高度按满页固定（D-20261213-02）
 
     // 状态条各分段命中区：kinds 对应 0=中/英 徽标，1=全角/半角，2=标点，3=方案
     std::vector<RECT> statusItems;
