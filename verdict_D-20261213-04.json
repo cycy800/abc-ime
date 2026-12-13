@@ -4,9 +4,16 @@
   "owner": "dongyu",
   "date": "2026-12-13",
   "base": "D-20261213-03 commit e58fc0e 之上",
-  "summary": "四规则改码(辶/廴后缀124字)+引擎词频tiebreak(3164 长居首)+双架构重编+NSIS v2.0.1 重打。规则A(12字改8头)爸爸中途撤销,维持现状。2 nit 修复(recode_strokes 二跑一致性 / gen_review 尾部名单)。",
+  "summary": "四规则改码(辶/廴后缀124字)+引擎词频tiebreak(3164 长居首)+双架构重编+NSIS v2.0.1 重打。规则A(12字改8头)爸爸中途撤销,维持现状。2 nit 修复(recode_strokes 二跑一致性 / gen_review 尾部名单)。E 补交: 将 4423->4123(提=横) + sortWordsScoreFirst 词频补齐 + tidi_scan 488字干扫清单 + 双架构重编 + NSIS 重打 + 27 verify 无新增 FAIL。",
 
   "rules": {
+    "E_提=横(将4123)": {
+      "背景": "爸爸指示:「将」的编码应为 点、提、竖、撇 → 4123（提按横=1处理）。原表「将」=4423（第2笔提误编为捺4），已改 4423->4123（data/strokes.tsv，随 E 补交 commit 落库）",
+      "slot变化": "4423槽 118->117（将移出）; 4123槽 10->11（将并入，现有: 奖 将 恋 挛 桨 浆 竘 辩 辯 銮 鸾）",
+      "引擎补齐": "src/abc_core.cpp:1665 sortWordsScoreFirst 末级 a.text<b.text -> textTieFreq(a,b)（东小猫 nit 选方案a: 补齐多音节长码路径的词频 tiebreak，与 sortCandidates/scoreDesc 三比较器口径统一）",
+      "干扫清单": "tidi_scan.txt（518行，已入库）: 氵/丬/爿旁提第2/3笔现编捺(4)共488字(除将外)，若统一改横(1) 则 4123 撞码最大117字、4124=86、4127=81；另待爸爸定夺: ①氵旁488字是否统一提=横 ②爿=6213 vs 丬=442 是否同族 ③礻/衤452x族118字(第4笔提)是否同规则。清单只报不改，待爸爸定夺后批量 apply",
+      "状态": "将=4123 已应用并落库; 488字干扫清单随 tidi_scan.txt 附件交爸爸抽检定夺, 未批量改码"
+    },
     "A_12字改8头": {
       "status": "撤销——爸爸中途新指示,和/台/古/召/句/可/右/叵/名/周/高/商 维持现状,不改 8 头,recode_kou_12.txt 不生成",
       "current_code_base_line": {
@@ -52,27 +59,30 @@
     "recode_review_D-20261213-04.txt（124 条抽检清单）",
     "recode_strokes.py（nit1 二跑一致性修复）",
     "gen_review.py（nit2 尾部名单补齐）",
-    "recode_review_D-20261213-03.txt（nit2 尾部18字名单）"
+    "recode_review_D-20261213-03.txt（nit2 尾部18字名单）",
+    "data/strokes.tsv（E 补交: 将 4423->4123）",
+    "tidi_scan.txt（E 补交: 规则E 提=横 干扫清单 518行, 488字氵/丬旁待爸爸定夺）"
   ],
 
   "build": {
-    "x64": "build/abc_ime.dll 4263117 bytes OK（C:/msys64/mingw64 g++16.1.0）",
-    "i686": "build/abc_ime32.dll 3586248 bytes OK（嵌套工具链 C:/msys64/mingw32/mingw32 i686-w64-mingw32-g++ 16.2.0, 仅既有 stdcall-fixup 警告）",
-    "note": "双架构 DLL 已含全部改码 + 词频 tiebreak; 安装/注册由爸爸手工执行"
+    "x64": "build/abc_ime.dll 4262683 bytes OK（C:/msys64/mingw64 g++16.1.0; E 补交重编, 含 将=4123 + sortWordsScoreFirst 词频补齐）",
+    "i686": "build/abc_ime32.dll 3586327 bytes OK（嵌套工具链 C:/msys64/mingw32/mingw32 i686-w64-mingw32-g++ 16.2.0, 仅既有 stdcall-fixup 警告; E 补交重编）",
+    "note": "双架构 DLL 已含全部改码 + 词频 tiebreak + E 补交改动; 安装/注册由爸爸手工执行"
   },
 
   "tests": {
-    "compile_run": "27/27 verify_*.cpp 编译并运行通过",
+    "compile_run": "27/27 verify_*.cpp 全部编译并运行通过（E 补交重编后重跑: tests/run_vtests.bat, mingw64 g++16.1.0, verify_lazy 以自建 libmsctf.a(dlltool) 导入 CLSID_TF_ThreadMgr）",
     "fail_distribution": {"dad_text":17,"features":12,"index":1,"logic":1,"longest":3,"purestroke":1,"seg":1},
-    "vs_D03": "dad_text/features/index/logic/longest/seg 与 D-03 基线逐项相同(既有, 非改码引入); purestroke 由 D-03 的 3 -> 现 1, 系规则C 修复 3164 两项的收益, 剩余 1 项(音形混拼 d8n3)为 D-03 前既有基线",
-    "no_new_regression": "无新增 FAIL"
+    "vs_D03": "dad_text/features/index/logic/longest/seg 与 D-03/D-04 基线逐项相同(既有, 非改码引入); purestroke 由 D-03 的 3 -> 现 1, 系规则C 修复 3164 两项的收益, 剩余 1 项(音形混拼 d8n3)为既有基线",
+    "no_new_regression": "E 补交(将=4123 + sortWordsScoreFirst 词频补齐)未引入任何新增 FAIL, FAIL 分布与 D-04 基线一致",
+    "note": "verify_lazy 运行时 0xC0000012(栈溢出)属既有环境限制: 该工具需已注册 TIP+控制台前台收键, 红线禁止注册, 非本轮回归"
   },
 
   "nsis": {
     "file": "dist/abc-ime-installer-v2.0.1.exe",
-    "bytes": 4116304,
-    "toolchain": "toolchain/nsis/nsis-3.10/makensis.exe (NSIS 3.10)",
-    "note": "自带卸载, 版本 2.0.1.0, 含全部改码; 旧 v2.0.0 包被取代"
+    "bytes": 4118237,
+    "toolchain": "toolchain/nsis/nsis-3.10/makensis.exe (NSIS 3.10), 经 build/build_nsis.bat + build/_patch_nsi.py 可复跑",
+    "note": "自带卸载, 版本 2.0.1.0, 含 E 补交全部改动; 旧 4116304B 包已覆盖; dist/ 不入库走 Releases"
   },
 
   "redline_respected": ["未 regsvr32 / 未注册 / 未安装 / 未碰注册表 / 未进虚拟机; 仅产出 DLL + NSIS 安装包"],

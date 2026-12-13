@@ -1662,7 +1662,7 @@ static bool sortWordsScoreFirst(const Candidate& a, const Candidate& b) {
   if (a.score != b.score) return a.score > b.score;
   const size_t la = charCount(a.text), lb = charCount(b.text);
   if (la != lb) return la > lb;
-  return a.text < b.text;
+  return textTieFreq(a, b);   // D-04 规则C 补齐：多音节长码路径同分词频优先（东小猫 nit）
 }
 
 // ── 审查 🟡5：唯一比较器入口 ───────────────────────────────────────────────
