@@ -29,12 +29,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "AbcIme Project"
             VALUE "FileDescription",  "智能 ABC 风格输入法 (TSF)"
-            VALUE "FileVersion",      "2.0.1.0"
+            VALUE "FileVersion",      "2.0.2.0"
             VALUE "InternalName",     "abc_ime"
             VALUE "LegalCopyright",   "Copyright (C) 2026"
             VALUE "OriginalFilename", "abc_ime.dll"
             VALUE "ProductName",      "智能 ABC 风格输入法"
-            VALUE "ProductVersion",   "2.0.1.0"
+            VALUE "ProductVersion",   "2.0.2.0"
         END
     END
     BLOCK "VarFileInfo"

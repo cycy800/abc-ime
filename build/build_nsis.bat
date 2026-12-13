@@ -26,7 +26,7 @@ if errorlevel 1 (echo [ERROR] _patch_nsi.py failed & goto :clean)
 
 "%MAKENSIS%" -V3 "installer_local.nsi"
 if errorlevel 1 (echo [ERROR] makensis failed & goto :clean)
-echo [OK] ..\dist\abc-ime-installer-v2.0.1.exe
+echo [OK] ..\dist\abc-ime-installer-v2.0.2.exe
 
 :clean
 rem Remove the staged inputs we created (leave the two DLLs; they belong to the build)

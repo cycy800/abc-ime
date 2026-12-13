@@ -1,0 +1,111 @@
+{
+  "task": "D-20261213-05",
+  "project": "智能abc (abc_tip TSF 输入法)",
+  "owner": "dongyu",
+  "date": "2026-12-14",
+  "base": "fdf9898 之上（D-04 E补交）",
+  "summary": "爸爸 4 项定夺收口：项1 氵/丬旁 488 字 442x->412x（第2位提当横=1）批量改码；项3 礻/衤旁 452x 族 118 字按 C 方案全跳过（原始笔画坐标核实第4笔非提，出 skip 清单、实改 0）；项2 爿6213、项4 異8772 维持不动。双架构重编 + NSIS v2.0.2 重打 + 27 verify 无新增 FAIL。",
+
+  "recode_script": {
+    "file": "recode_ti_batch.py",
+    "性质": "入库 / 可重放 / 幂等；dryrun 默认，--apply 落盘",
+    "dryrun抽检": "项1 488 命中、清单缺字 0；项3 118 skip、证据覆盖 118（缺 0）；保护字 爿/異/将 均原码 OK",
+    "幂等验证": "apply 后二跑 项1改动=0；项3 skip 恒为 118（与是否 apply 无关）",
+    "diff核验": "data/strokes.tsv 精确 488 行增删（全部 442x->412x，末尾换行保留未误改）；442x 残留=0，452x 残留=118 未动，将4123/爿6213/異8772 未动"
+  },
+
+  "decisions": {
+    "项1_氵丬442x改412x": {
+      "status": "改——已 apply",
+      "口径": "第2位 4->1（提当横=1）；提=横为爸爸已拍板规则（将 4423->4123 先例）的批量推广",
+      "清单": "tidi_scan.txt（488 字，脚本按 `字 442x → 412x` 行解析）",
+      "实际改码字数": 488,
+      "改码清单": "recode_ti_batch.txt（489 行=表头+488，字→旧码→新码）",
+      "样例": "汀/汇/汗/江/河/源 4421->4121；漂/潜/澡 4428->4128；㳄4423->4123；涂抹->4127；壮/妆4427->4127",
+      "将": "fdf9898 已改 4423->4123，不在 488 清单、未重复改动"
+    },
+    "项3_礻衤452x跳过": {
+      "status": "不改——爸爸终裁 C 方案，全部跳过，实改 0",
+      "命中字数": 118,
+      "skip清单": "recode_ti2_skip.txt（125 行=7 行说明/表头 + 118 字；每字含 字/旧码/新码(=旧码)/第4笔类型(dx,dy)/跳过理由）",
+      "爸爸裁定": "原『第4笔提』分类经原始笔画坐标核实为误判；字面 452x->451x 会把第3位『竖』改成横=错码，故全跳过、不写活码",
+      "原始笔画证据": "数据源 Make Me a Hanzi graphics.txt + gen_strokes.classify_stroke 逐字还原第4笔：45 字判=点(4)、73 字判=撇(3)，无一为提；第3位码恒为 2=竖（如 祖 第3笔 dx=10/dy=-360 判 shu；第4笔 dx=86/dy=-66 为右上短点非提）。字面改 452x->451x 实为把第3位竖改横，与提=横本意不符",
+      "证据内嵌": "recode_ti_batch.py 的 TI3_EVIDENCE（118 字→(第4笔类型,dx/dy)），脚本自包含可重放"
+    },
+    "项2_爿6213": {
+      "status": "不改——保持原码 6213",
+      "理由": "提=横针对笔画非部件归一；爿/丬 不同字形，强改出错。禁止动爿族。dryrun/apply 均校验 爿=6213 未变"
+    },
+    "项4_異8772": {
+      "status": "不改——保持原码 8772",
+      "理由": "东小猫已核实 異 高位 51 前缀非廴起笔序列（異=田+共，上部非廴），不适用廴后缀规则。dryrun/apply 均校验 異=8772 未变"
+    }
+  },
+
+  "collision_change": {
+    "说明": "项1 把 442x 字并入 412x 族；撞码靠候选消歧（D-03 起已允许重码）",
+    "4123": "11 -> 128（+117，与 tidi_scan 预测『4123 族最大 117 字』一致；将 4123 已在基线内）",
+    "4124": "3 -> 89",
+    "4127": "3 -> 84",
+    "4121": "1 -> 63",
+    "4125": "5 -> 51",
+    "4128": "1 -> 45",
+    "4122": "4 -> 45",
+    "最大撞码": "4123=128 字，可接受（爸爸已拍板撞码允许）"
+  },
+
+  "version_bump": {
+    "from": "v2.0.1",
+    "to": "v2.0.2",
+    "改动位置": [
+      "src/abc_tip.cpp（关于框 v2.0.1->v2.0.2）",
+      "src/abc_ime.rc（FileVersion/ProductVersion 字符串 2.0.1.0->2.0.2.0；FILEVERSION 数字 2,0,0,0 沿袭上版惯例不动）",
+      "installer/installer.nsi（APPVER/VIProductVersion/FileVersion/ProductVersion 2.0.1.0->2.0.2.0）",
+      "build/_patch_nsi.py（OutFile ...v2.0.1.exe -> v2.0.2.exe）",
+      "build/build_nsis.bat（echo [OK] ...v2.0.2.exe）"
+    ],
+    "残留检查": "src/installer/build 三处版本文件无 2.0.1 残留"
+  },
+
+  "build": {
+    "x64": "build/abc_ime.dll 4262683 bytes OK（C:/msys64/mingw64 g++，仅既有 unused-variable/unused-parameter 警告）",
+    "i686": "build/abc_ime32.dll 3586327 bytes OK（编译器 C:/msys64/mingw32/mingw32/bin，i686-w64-mingw32-g++ 16.2.0，仅既有 stdcall-fixup 警告）"
+  },
+
+  "nsis": {
+    "file": "dist/abc-ime-installer-v2.0.2.exe",
+    "bytes": 4116928,
+    "toolchain": "NSIS 3.10 makensis.exe，经 build/build_nsis.bat + build/_patch_nsi.py 可复跑",
+    "note": "自带卸载（Uninstall: 2 pages/1 section/59 instructions），版本 2.0.2.0；含项1 改码 + v2.0.2 全部改动；dist/ 不入库走 Releases"
+  },
+
+  "tests": {
+    "compile_run": "27/27 verify_*.cpp 全部编译并运行（tests/run_vtests.bat，mingw64 g++16.1.0）",
+    "fail_distribution": {"dad_text": 17, "features": 12, "index": 1, "logic": 1, "longest": 3, "purestroke": 1, "seg": 1},
+    "vs_D04_基线": "与 D-04 基线（dad_text=17/features=12/index=1/logic=1/longest=3/purestroke=1/seg=1）逐项完全相同，零新增 FAIL",
+    "no_new_regression": "项1 改码 + v2.0.2 重编未引入任何新增 FAIL",
+    "note": "verify_lazy 运行时 0xC0000012(0xC0000012=-1073741511)属既有环境限制：需已注册 TIP + 控制台前台收键，红线禁止注册，非本轮回归，照旧不计入"
+  },
+
+  "cleanup": "probe_s8.cpp（未跟踪临时探针）已删除；nul（批处理误生成垃圾文件，Windows 保留设备名）尝试多种方式删除均受 OS 保留名限制无法移除，未被 git 跟踪、不进 commit，无交付影响；tests/_vtest/ 保留未动",
+
+  "changed_files": [
+    "data/strokes.tsv（改码 488 行：氵/丬旁 442x->412x）",
+    "data/strokes.tsv.bak-pre-D05（改码前备份，未跟踪/不入库）",
+    "recode_ti_batch.py（项1 apply + 项3 skip 清单生成脚本，幂等可重放）",
+    "recode_ti_batch.txt（项1 改码清单 488 字）",
+    "recode_ti2_skip.txt（项3 C 方案 118 字跳过清单含原始笔画证据）",
+    "src/abc_tip.cpp（关于框 v2.0.2）",
+    "src/abc_ime.rc（FileVersion/ProductVersion 2.0.2.0）",
+    "installer/installer.nsi（NSIS 版本 2.0.2.0）",
+    "build/_patch_nsi.py（OutFile v2.0.2.exe）",
+    "build/build_nsis.bat（echo v2.0.2.exe）"
+  ],
+
+  "redline_respected": ["未 regsvr32 / 未注册 / 未安装 / 未碰注册表 / 未进虚拟机；仅产出 DLL + NSIS 安装包 + commit"],
+
+  "final_decision": {
+    "overall": "pass",
+    "note": "4 项裁定全部按爸爸口径落地（改1/跳1/不改2），单 commit 收口；改码/脚本/构建/NSIS/测试均可复跑验证"
+  }
+}
