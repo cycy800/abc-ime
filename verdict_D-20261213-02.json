@@ -4,7 +4,7 @@
   "owner": "dongyu",
   "date": "2026-12-13",
   "requirement": "候选词框在不足满 pageSize 条（如 pageSize=9 但仅 3 条候选）时，候选框长度（竖直方向高度）不得变化：高度按满 pageSize 行固定，条目少时下方留白，翻页/候选数变化时窗口不上下跳动。宽度按既有 lastCandW『宽度只增』逻辑不变（爸爸 2026-12-13 纠偏：固定的是长度/高度，非宽度）。",
-  "rework_note": "首轮误读为『宽度固定』，已 git revert 宽度方案（revert 4b34e6c/236d089），按纠偏改为高度固定。宽度相关代码（CandWindowWidth/CandIndexWidth/lastCandW）保持原样未动。",
+  "rework_note": "爸爸 2026-12-13 15:10 纠偏：要固定的是候选框『长度（竖直方向高度）』而非宽度。首轮误读为『宽度固定』，已 git revert 宽度方案（4b0f555 revert 4b34e6c / f191601 revert 236d089），按纠偏改为高度固定。宽度相关代码（CandWindowWidth/CandIndexWidth/lastCandW）保持原样未动。",
   "changed_files": [
     "src/abc_tip.h",
     "src/abc_tip.cpp"
@@ -42,7 +42,8 @@
   "commits": [
     "4b0f555 Revert style 4b34e6c（宽度方案注释）",
     "f191601 Revert 236d089（宽度固定方案，verdict 02 旧版随之删除）",
-    "<本次 commit> fix(tip): ②候选框长度(高度)按满 pageSize 固定 + verdict_D-20261213-02.json（高度版）"
+    "8eb7e3f fix(tip): ②候选框长度(高度)按满 pageSize 固定 + verdict_D-20261213-02.json（高度版）",
+    "9705125 build(tip): 修复 build_ime*.bat 端到端断链 + 落实评审 candFullRows 隐藏清零对称"
   ],
   "remaining_risks": [
     "高度固定后候选窗恒为满页高：pageSize=9 时末页 1-8 条均占 9 行高，视觉上偏空（爸爸已明确要此行为，非风险仅提示）。",
