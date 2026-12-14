@@ -1002,7 +1002,7 @@ static LRESULT CALLBACK UiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyMenu(menu);
                 PostMessageW(hwnd, WM_NULL, 0, 0);
                 if (cmd == 1)      AbcOpenSettingsWindow();
-                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v2.0.2\n\n"
+                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v2.0.3\n\n"
                     L"遵循智能 ABC 输入习惯的 x64 / x86 TSF 文字服务：\n"
                     L"全拼 · 简拼 · 混拼 · 双打 · 音形笔形 · v/i 模式 · 词频记忆 · 自造词\n\n"
                     L"复刻自智能 ABC 5.0（Windows 经典输入法）",

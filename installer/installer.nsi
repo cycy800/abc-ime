@@ -8,17 +8,17 @@ ManifestDPIAware true
 !include "x64.nsh"
 
 !define APPNAME "智能ABC风格输入法"
-!define APPVER "2.0.2.0"
+!define APPVER "2.0.3.0"
 !define CLSID_S "{6C1F3A20-9E4B-4D71-8A55-2B7D0E1C4F90}"
 !define PROF_S "{A2E75C10-3B6F-4A28-9D41-7C0E5B8F1D62}"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AbcIme"
 
 ; D1：安装包自身也带版本资源，与 DLL 的 VERSIONINFO 2.0.0.0 保持一致
-VIProductVersion "2.0.2.0"
+VIProductVersion "2.0.3.0"
 VIAddVersionKey "ProductName"     "${APPNAME}"
 VIAddVersionKey "FileDescription" "智能ABC风格输入法 安装程序"
-VIAddVersionKey "FileVersion"     "2.0.2.0"
-VIAddVersionKey "ProductVersion"  "2.0.2.0"
+VIAddVersionKey "FileVersion"     "2.0.3.0"
+VIAddVersionKey "ProductVersion"  "2.0.3.0"
 VIAddVersionKey "CompanyName"     "AbcIme Project"
 VIAddVersionKey "LegalCopyright"  "Copyright (C) 2026"
 

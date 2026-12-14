@@ -1,0 +1,120 @@
+{
+  "task": "D-20261213-06",
+  "project": "智能abc (abc_tip TSF 输入法)",
+  "owner": "dongyu",
+  "date": "2026-12-14",
+  "base": "eb6ca83 之上（D-05）",
+  "summary": "爸爸拍板 A 方案：时/時 加 8 头兼容码 alias（主码不变），修 s8 无「时」。dryrun 探针六判据全过后落盘：重编双架构 DLL + 版本 v2.0.2→v2.0.3 五处同步 + NSIS v2.0.3 重打（自带卸载）；27 verify FAIL 分布与 D-05 基线逐项相同。",
+
+  "root_cause": {
+    "s8路径": "声母 s + 笔形 8 走 mixedCandidates（非 abbrStroke）；strokePrefilter 用 strokeHit(cs,seg.stroke) 过滤",
+    "原状": "s8 候选全是 8 头字（是8112/匙8113/思8736/四836...），无「时」",
+    "主码": "data/strokes.tsv: 时=2211、時=2217（首位 2），strokeHit('时','8')=false",
+    "历史不一致": "同一「日」部件在「是」里编 8 头、「时」里编 2 头",
+    "未重探": "按爸爸/东瑶已核实结论直接实施，未重做根因探针"
+  },
+
+  "mechanism": {
+    "strokeHit": "abc_core.cpp:489-494 先查 strokes_ 主码、再查 strokeAlias_，sw(前缀) 任一命中即 true",
+    "alias登记": "abc_core.cpp:657 快照 builtinStrokes=strokes_；764-769 外表加载时 if(builtinStrokes 有 && 码不同) strokeAlias_[字]=内置码; strokes_[字]=外表码",
+    "pureStroke": "abc_core.cpp:2160-2167 同样认 alias（精确匹配 bonus=300）",
+    "改动": "src/abc_core.cpp:436 内置 strokes_ 块加 {\"时\",\"812\"},{\"時\",\"812\"}；data/strokes.tsv 主码未动（时 2211、時 2217 保持）"
+  },
+
+  "alias_code": {
+    "值": "812",
+    "字": ["时", "時"],
+    "选取口径": "参照 是 8112 / 电 816 / 果 87134 的 8 头口径取 812，首位必须为 8",
+    "顶替核对": "812 精确族仅 曱/申（低频），加 alias 后 u812 top2=时/時、曱申退居 3/4，属预期；高频 8 头码 u82(中)/u816(电) 不受影响（812 不以 82/816 为前缀）",
+    "主码表": "data/strokes.tsv 零改动（时 2211 / 時 2217 原样）"
+  },
+
+  "probe": {
+    "file": "tests/probe_s8_alias.cpp",
+    "编译": "g++ -static -Os -std=c++17 -DNDEBUG -DABC_NO_TS -DABC_NO_TIP -DABC_NO_WIN -I src src/abc_core.cpp tests/probe_s8_alias.cpp -o _vtest/probe_s8_alias.exe -lgdi32 -luser32 -lshlwapi",
+    "性质": "只读探针：Engine.load('../data') + convert，不写任何数据文件",
+    "改前基线": {
+      "s8": "时pos=-1 時pos=-1 n=12（是|匙|思|兕|咝|嗉|嗣|嘶|囌|四|蛳|螄）",
+      "s2": "时pos=1", "u2211": "时pos=1", "s": "时pos=2",
+      "u812": "时pos=-1 時pos=-1", "u2217": "時pos=2"
+    },
+    "改后实测（1-based）": {
+      "s8": {"时pos": 2, "時pos": -1, "n": 13},
+      "s2": {"时pos": 1, "時pos": -1, "n": 5},
+      "u2211": {"时pos": 1, "時pos": -1, "n": 20},
+      "s": {"时pos": 2, "時pos": -1, "n": 180},
+      "u812": {"时pos": 1, "時pos": 2, "n": 20},
+      "u2217": {"時pos": 2, "n": 20}
+    },
+    "s8_top12": "是 | 时 | 匙 | 思 | 兕 | 咝 | 嗉 | 嗣 | 嘶 | 囌 | 四 | 蛳",
+    "六判据": {
+      "s8含时": "PASS（pos 2，改前无）",
+      "s2首位时": "PASS（pos 1，未变）",
+      "u2211首位时": "PASS（pos 1，未变）",
+      "s简拼第2时": "PASS（pos 2，未变）",
+      "時alias(u812)生效": "PASS（時 pos 2，改前 -1；主码 2217≠812 故为 alias 命中）",
+      "時主码2217未动": "PASS（u2217 時 pos 2，与改前一致）"
+    },
+    "OVERALL": "PASS"
+  },
+
+  "build": {
+    "x64": "build/abc_ime.dll 4262683 bytes OK（C:/msys64/mingw64 g++，仅既有 unused-variable/unused-parameter 警告）",
+    "i686": "build/abc_ime32.dll 3586327 bytes OK（编译器 C:/msys64/mingw32/mingw32/bin i686-w64-mingw32-g++ 16.2.0，仅既有 stdcall-fixup 警告）",
+    "流程": "windres 编 abc_ime.rc(v2.0.3.0) -> .res -> 链接进双架构 DLL"
+  },
+
+  "version_bump": {
+    "from": "v2.0.2",
+    "to": "v2.0.3",
+    "五处同步": [
+      "src/abc_tip.cpp:1005 关于框 v2.0.2→v2.0.3",
+      "src/abc_ime.rc:32/37 FileVersion/ProductVersion 字符串 2.0.2.0→2.0.3.0（数字 FILEVERSION 2,0,0,0 沿袭上版惯例不动）",
+      "installer/installer.nsi:11/17/20/21 APPVER/VIProductVersion/FileVersion/ProductVersion 2.0.2.0→2.0.3.0",
+      "build/_patch_nsi.py:11 OutFile v2.0.2.exe→v2.0.3.exe",
+      "build/build_nsis.bat:29 echo v2.0.2.exe→v2.0.3.exe"
+    ],
+    "残留检查": "src/installer/build 五处版本文件无 2.0.2 残留"
+  },
+
+  "nsis": {
+    "file": "dist/abc-ime-installer-v2.0.3.exe",
+    "bytes": 4118010,
+    "toolchain": "NSIS 3.10 makensis.exe，经 build/build_nsis.bat + build/_patch_nsi.py 可复跑",
+    "结构": "Install: 2 pages/1 section/111 instructions；Uninstall: 2 pages/1 section/59 instructions（自带卸载）；lzma 压缩；版本 2.0.3.0",
+    "note": "含 alias 兼容码 + 双架构 DLL + v2.0.3 全部改动；dist/ 不入库走 Releases"
+  },
+
+  "tests": {
+    "compile_run": "27/27 verify_*.cpp 全部编译并运行（bash 复刻 tests/run_vtests.bat，mingw64 g++）；无 COMPILE_FAIL",
+    "fail_distribution": {"dad_text": 17, "features": 12, "index": 1, "logic": 1, "longest": 3, "purestroke": 1, "seg": 1},
+    "vs_D05_基线": "与 D-05 基线（dad_text=17/features=12/index=1/logic=1/longest=3/purestroke=1/seg=1）逐项完全相同，零新增 FAIL",
+    "逐字diff": "27 份 out_*.txt 与改前基线逐一 diff：仅 out_index.txt 的 load 耗时数字不同（230/225ms vs 256/303ms），FAIL 行零变化",
+    "no_new_regression": "alias 兼容码 + v2.0.3 重编未引入任何新增 FAIL",
+    "note": "verify_lazy 运行时 exit=127（需已注册 TIP + 控制台前台收键，红线禁止注册）属既有环境限制，非本轮回归，照旧不计入"
+  },
+
+  "changed_files": [
+    "src/abc_core.cpp（内置 strokes_ 加 {\"时\",\"812\"},{\"時\",\"812\"} alias 兼容码）",
+    "tests/probe_s8_alias.cpp（新增只读验收探针）",
+    "src/abc_tip.cpp（关于框 v2.0.3）",
+    "src/abc_ime.rc（FileVersion/ProductVersion 2.0.3.0）",
+    "installer/installer.nsi（NSIS 版本 2.0.3.0）",
+    "build/_patch_nsi.py（OutFile v2.0.3.exe）",
+    "build/build_nsis.bat（echo v2.0.3.exe）",
+    "verdict_D-20261213-06.json（本裁决）"
+  ],
+
+  "redline_respected": ["未 regsvr32 / 未注册 / 未安装 / 未碰注册表 / 未进虚拟机；仅产出 DLL + NSIS 安装包 + 探针 + commit"],
+
+  "final_decision": {
+    "overall": "pass",
+    "completion_criteria": [
+      "s8 出「时」实测通过（pos 2，改前 -1）",
+      "s2/u2211/s 简拼不破坏（pos 1/1/2 全未变）",
+      "v2.0.3 包实际生成于 dist/（4118010 bytes，自带卸载）",
+      "commit hash 已报出"
+    ],
+    "note": "A 方案 alias 兼容码完整落地：主码不变（时 2211/時 2217），s8 可出时，繁体時 alias 生效，五处版本同步，NSIS v2.0.3 重打，单 commit 收口"
+  }
+}
