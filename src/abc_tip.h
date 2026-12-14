@@ -308,6 +308,10 @@ private:
     // 输入状态机（均在 TSF 单线程 apartment 内访问）
     std::string         m_code;             // UTF-8 编码行（转换态下 = 已转换部分对应的编码）
     std::vector<abc::Candidate> m_cands;   // 当前 convert 结果（转换态下 = convert(m_code)）
+    // D-20261214-01：产生本批候选时的 TSF context（AddRef 持有）。
+    // 键盘选字用回调 pic；鼠标点选候选窗无回调 pic，复用这份记录保证写回
+    // 产生候选的文档，而非 CurrentContext() 在点击瞬间现取的焦点。
+    ITfContext*         m_candPic   = nullptr;
     int                 m_page      = 0;    // 当前候选页
     bool                m_candShown = false;
     bool                m_takeFirst = false;
@@ -342,6 +346,7 @@ private:
     bool   IsNumModeCode() const;      // 编码是否处于 i / I 中文数字模式
     void   DoConvert(ITfContext* pic = nullptr);       // 空格：对 m_code 出整串候选
     void   RefreshCandidatePage();
+    void   RememberCandContext(ITfContext* pic);       // 记录产生候选时的 context（AddRef）
     void   ResetConvertState();                        // 清以词定字标记（S3 空壳）
     // pic 一律用 TSF 回调传入的那个 context（微软官方示例的做法）：
     // WPS 等应用在按键回调期间 GetFocus() 返回的未必是可写的那个上下文，

@@ -1002,7 +1002,7 @@ static LRESULT CALLBACK UiWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyMenu(menu);
                 PostMessageW(hwnd, WM_NULL, 0, 0);
                 if (cmd == 1)      AbcOpenSettingsWindow();
-                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v2.0.3\n\n"
+                else if (cmd == 2) MessageBoxW(hwnd, L"智能 ABC 风格输入法  v2.0.4\n\n"
                     L"遵循智能 ABC 输入习惯的 x64 / x86 TSF 文字服务：\n"
                     L"全拼 · 简拼 · 混拼 · 双打 · 音形笔形 · v/i 模式 · 词频记忆 · 自造词\n\n"
                     L"复刻自智能 ABC 5.0（Windows 经典输入法）",
@@ -1574,7 +1574,13 @@ void CTextService::ClickCandidate(int index)
     // （gcc -Wshadow 清理 2026-11-15：局部变量不得与全局 GlobalState g 同名）
     const int idx = m_page * g_set.pageSize + index;
     if (idx < 0 || idx >= (int)m_cands.size()) return;
-    CommitByIndex(idx);
+    // D-20261214-01：鼠标点选不经过 TSF 按键回调，没有回调 pic 可用。
+    // 必须复用「产生这批候选时」记录的 context（m_candPic），否则下游
+    // RequestEdit 退回 CurrentContext() 现取焦点——候选窗 WS_EX_NOACTIVATE，
+    // 点击瞬间焦点可能漂移/切窗/多实例，取空或错 context 即上屏失败，
+    // 表现为「点选不上屏、需再按一次空格」。m_candPic 为空时 CommitByIndex
+    // 仍会走既有 CurrentContext 兜底，行为不劣于修复前。
+    CommitByIndex(idx, m_candPic);
 }
 
 // 候选窗鼠标翻页：delta = -1 上一页 / +1 下一页。到头即停，不环绕。
@@ -1866,6 +1872,8 @@ void CTextService::UninitTsf()
     }
     if (m_composition) { m_composition->Release(); m_composition = nullptr; }
     m_compState = CompState::None;                 // 组合引用已释放，逻辑状态必须同步归零
+    // D-20261214-01：释放候选产生时记录的 context（Deactivate/析构都会走到）。
+    if (m_candPic) { m_candPic->Release(); m_candPic = nullptr; }
     m_keepOnTerminate = false;
     if (m_threadMgr) { m_threadMgr->Release(); m_threadMgr = nullptr; }
     // 只隐藏不销毁：同一进程内可能同时存在多个 TIP 实例，
@@ -1885,6 +1893,17 @@ ITfContext* CTextService::CurrentContext()
     }
     pdim->Release();
     return pic;   // 由 GetTop/GetBase AddRef
+}
+
+// D-20261214-01：记录产生本批候选时的 TSF context（自己持一份引用）。
+// 键盘路径的 pic 来自按键回调、最可靠；鼠标点选候选窗没有回调 pic，
+// 复用这份记录才能把汉字写回产生候选的那个文档，而不是 CurrentContext()
+// 在点击瞬间现取的焦点（候选窗 WS_EX_NOACTIVATE，焦点可能已漂移）。
+void CTextService::RememberCandContext(ITfContext* pic)
+{
+    if (pic == m_candPic) return;                 // 同一 context 不反复换引用
+    if (m_candPic) { m_candPic->Release(); m_candPic = nullptr; }
+    if (pic) { pic->AddRef(); m_candPic = pic; }
 }
 
 void CTextService::SetCaretRect(const RECT& rc)
@@ -2288,6 +2307,7 @@ void CTextService::DoConvert(ITfContext* pic)
         return;
     }
     m_candShown = true;
+    RememberCandContext(pic);      // D-20261214-01：记下产生本批候选的 context
     RefreshCandidatePage();
     SyncDeferredUi(pic, true);
 }
@@ -2317,6 +2337,7 @@ void CTextService::SyncPendingSegment(ITfContext* pic)
     if (m_cands.empty()) m_cands = all;   // 兜底：段候选为空时沿用最长匹配全集
     m_pendText = Utf8ToWide(m_cands.front().text);
     m_candShown = true;
+    RememberCandContext(pic);      // D-20261214-01：记下产生本批候选的 context
     ImeLog("pend code=[%s] len=%zu n=%zu first=%s", m_code.c_str(), m_pendLen,
            m_cands.size(), m_cands.front().text.c_str());
     RefreshCandidatePage();
@@ -2457,7 +2478,7 @@ void CTextService::CommitByIndex(int index, ITfContext* pic, bool rememberCustom
         m_code = remain;
         m_cands = g.engine.convert(m_code, BuildOptions());
         m_candShown = !m_cands.empty();
-        if (m_candShown) RefreshCandidatePage();
+        if (m_candShown) { RememberCandContext(pic); RefreshCandidatePage(); }
         UiSetCodeEx(text, remain);
         UiShow(true, true, m_candShown);
         UiReposition();

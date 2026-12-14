@@ -1,0 +1,129 @@
+{
+  "task": "D-20261214-01",
+  "project": "智能abc (abc_tip TSF 输入法)",
+  "owner": "dongyu",
+  "date": "2026-12-14",
+  "base": "88cc4e8 之上（D-06，v2.0.3）",
+  "summary": "修复「鼠标点选候选后偶发不上屏、需再按一次空格才上屏」。独立核实根因成立：ClickCandidate 是全项目唯一不传 pic 的选字路径，CommitByIndex(idx) 走默认 nullptr，下游 RequestEdit 退回 CurrentContext() 现取焦点；候选窗 WS_EX_NOACTIVATE，鼠标点击瞬间焦点漂移/切窗/多实例时取空或错 context，Commit 被拒、composition 不提交，再按空格走 ConfirmFirst(pic) 键盘路径才上屏。修复：CTextService 增 m_candPic（AddRef 持有），产生候选的三处记录回调 pic，ClickCandidate 传 m_candPic；静态数据流探针 15/15 通过；27 verify FAIL 分布与基线逐项相同；双架构 DLL 重编 + v2.0.4 五处同步 + NSIS 重打，单 commit 收口。",
+
+  "root_cause_verified": {
+    "结论": "成立（已独立核实调用链，非盲信）",
+    "唯一缺陷点": "src/abc_tip.cpp:1577 ClickCandidate 调 CommitByIndex(idx) 用默认 pic=nullptr——全项目 8 处 CommitByIndex 调用中唯一不传 pic 的一处（其余 ConfirmFirst:2338、以词定字:2367/2370、ToggleChinese:2719、Caps:3118、Ctrl+1:3223、数字键:3240 均显式传 pic）",
+    "调用链": [
+      "ClickCandidate(idx) -> CommitByIndex(idx, pic=nullptr) [:1577]",
+      "CommitByIndex -> CommitPendingSegment(index, pic, ...) [:2468]",
+      "余码空分支 -> FlushConverted(pic) [:2502]",
+      "FlushConverted -> CommitText(text, pic) [:2532]",
+      "CommitText -> EndCompositionWith(utf8, false, pic) [:2205]",
+      "EndCompositionWith -> RequestEdit(CommitComposition, ..., pic) [:2180]",
+      "RequestEdit: if(pic==nullptr) pic=CurrentContext() [:1901]",
+      "CurrentContext(): m_threadMgr->GetFocus()->GetTop/GetBase [:1877-1888]",
+      "取空/错 context -> RequestEdit return false [:1903] -> delivered=false -> ImeLogAlways('EndComposition: request FAILED') [:2184] -> composition 不提交、正文不写"
+    ],
+    "现象解释": "候选窗 WS_EX_NOACTIVATE（:1209），鼠标点击不改焦点但 TSF GetFocus 在点击瞬间可能漂移/切窗/多实例串文档；再按空格走 ConfirmFirst(pic) 带键盘回调正确 context，FlushConverted(pic) 成功上屏——与爸爸描述完全吻合",
+    "日志佐证": "真机 %TEMP%/AbcIme/ime.log 选字序列 Accept->pend->Accept；失败路径记 'FlushConverted rejected' / 'EndComposition: request FAILED'。本轮无 TIP 注册权限，未做真机复现，靠调用链静态核实"
+  },
+
+  "fix": {
+    "方案": "首选方案（让鼠标点选携带产生该批候选时的 context），未用失败重试兜底",
+    "改动点": [
+      "src/abc_tip.h:311 增成员 ITfContext* m_candPic = nullptr（AddRef 持有产生候选时的 context）",
+      "src/abc_tip.h:349 增私有方法 RememberCandContext(ITfContext* pic)",
+      "src/abc_tip.cpp:1898 RememberCandContext 实现：pic==m_candPic 直接返回；否则 Release 旧、AddRef 新（引用生命周期正确）",
+      "src/abc_tip.cpp:1584 ClickCandidate: CommitByIndex(idx) -> CommitByIndex(idx, m_candPic)",
+      "src/abc_tip.cpp:2310 DoConvert Legacy 分支 m_candShown=true 处加 RememberCandContext(pic)",
+      "src/abc_tip.cpp:2341 SyncPendingSegment 段候选 m_candShown=true 处加 RememberCandContext(pic)",
+      "src/abc_tip.cpp:2481 CommitByIndex 余码续输出候选处加 RememberCandContext(pic)",
+      "src/abc_tip.cpp:1875 UninitTsf 释 m_candPic（Deactivate/析构必经，无泄漏；ResetInputState 不动它以保留到最后候选产生 context）"
+    ],
+    "兜底保留": "m_candPic 为空时 CommitByIndex 仍走既有 CurrentContext() 兜底，行为不劣于修复前",
+    "红线遵守": {
+      "codeConsume": "未改——消费长度仍由 engine.codeConsume 单一口径决定（:2433/:2483 原样）",
+      "commit顺序": "未改——DoCommitComposition 的 SetText->Collapse->SetSelection->EndComposition（:2111 区段）原样",
+      "词条/笔画码/引擎": "零改动（src/abc_core.cpp / data/ 未触碰）"
+    }
+  },
+
+  "probe": {
+    "file": "tests/probe_d20001_cand_context.py",
+    "性质": "不注册 TIP 的源码级静态数据流断言（15 项）",
+    "结果": "15/15 PASS，0 FAIL",
+    "关键断言": [
+      "ClickCandidate 传 m_candPic 且无裸 CommitByIndex(idx) 调用",
+      "全项目 8 处 CommitByIndex 调用均传有效 pic（无 nullptr/无省略）",
+      "三处候选产生点（DoConvert/SyncPendingSegment/CommitByIndex 余码）均调 RememberCandContext(pic)",
+      "RememberCandContext 内 AddRef/Release 成对；UninitTsf 释放 m_candPic",
+      "RequestEdit 仅 pic==nullptr 才回退 CurrentContext；pic 全程透传 CommitPendingSegment->FlushConverted->CommitText->RequestEdit"
+    ],
+    "静态局限": "静态探针证明数据流与生命周期正确，但不触发真实鼠标点击时序；真机偶现率下降需爸爸后续实测确认"
+  },
+
+  "build": {
+    "x64": "build/abc_ime.dll 4262772 bytes OK（C:/msys64/mingw64 g++，仅既有 unused-variable/unused-parameter 警告）",
+    "i686": "build/abc_ime32.dll 3586417 bytes OK（编译器 C:/msys64/mingw32/mingw32/bin i686-w64-mingw32-g++ 16.2.0，仅既有 stdcall-fixup 警告）",
+    "流程": "windres 编 abc_ime.rc(v2.0.4.0) -> .res -> 链接进双架构 DLL；DLL 内嵌 UTF-16 '2.0.4.0' 已 grep 确认",
+    "说明": "因安全策略禁用 cmd.exe，未直接跑 build_ime.bat/.32.bat，用 PowerShell 原生按其命令逐一复现（windres+g++，参数一致）"
+  },
+
+  "version_bump": {
+    "from": "v2.0.3",
+    "to": "v2.0.4",
+    "五处同步": [
+      "src/abc_tip.cpp:1005 关于框 v2.0.3->v2.0.4",
+      "src/abc_ime.rc:32/37 FileVersion/ProductVersion 字符串 2.0.3.0->2.0.4.0（数字 FILEVERSION 2,0,0,0 沿袭上版惯例不动）",
+      "installer/installer.nsi:11/17/20/21 APPVER/VIProductVersion/FileVersion/ProductVersion 2.0.3.0->2.0.4.0",
+      "build/_patch_nsi.py:11 OutFile v2.0.3.exe->v2.0.4.exe",
+      "build/build_nsis.bat:29 echo v2.0.3.exe->v2.0.4.exe"
+    ],
+    "残留检查": "src/installer/build 五处版本文件无 2.0.3 残留"
+  },
+
+  "nsis": {
+    "file": "dist/abc-ime-installer-v2.0.4.exe",
+    "bytes": 4119201,
+    "旧包": "dist/abc-ime-installer-v2.0.3.exe 4118010 bytes（保留）",
+    "toolchain": "NSIS 3.10 makensis.exe，按 build/build_nsis.bat + build/_patch_nsi.py 流程复现（staging 两 DLL+data+skins，patch OutFile 后打包，已清理 staging）",
+    "结构": "Install: 2 pages/1 section/111 instructions；Uninstall: 2 pages/1 section/59 instructions（自带卸载）；lzma 压缩；版本 2.0.4.0",
+    "note": "含鼠标选词修复 + 双架构 DLL + v2.0.4 全部改动；dist/ 不入库走 Releases"
+  },
+
+  "tests": {
+    "compile_run": "27/27 verify_*.cpp 全部编译运行（bash 复刻 run_vtests.bat，mingw64 g++），无 COMPILE_FAIL",
+    "fail_distribution": {"dad_text": 17, "features": 12, "index": 1, "logic": 1, "longest": 3, "purestroke": 1, "seg": 1},
+    "vs_D06_基线": "与 D-06 基线（dad_text=17/features=12/index=1/logic=1/longest=3/purestroke=1/seg=1）逐项完全相同，零新增 FAIL",
+    "说明": "dad_text 用'未命中'标记（17条），等同其 FAIL 数；lazy 需已注册 TIP+控制台前台收键（红线禁止注册）既有环境限制不计入；lex 需 300s 超时跑完（FAIL=0）",
+    "no_new_regression": "鼠标选词 context 修复未触碰 abc_core.cpp / data，27 verify 物理上不受影响，实测零新增 FAIL"
+  },
+
+  "changed_files": [
+    "src/abc_tip.h（m_candPic 成员 + RememberCandContext 声明）",
+    "src/abc_tip.cpp（ClickCandidate 传 m_candPic；三处记录 context；RememberCandContext 实现；UninitTsf 释放；关于框 v2.0.4）",
+    "src/abc_ime.rc（FileVersion/ProductVersion 2.0.4.0）",
+    "installer/installer.nsi（NSIS 版本 2.0.4.0）",
+    "build/_patch_nsi.py（OutFile v2.0.4.exe）",
+    "build/build_nsis.bat（echo v2.0.4.exe）",
+    "tests/probe_d20001_cand_context.py（新增静态数据流探针）",
+    "verdict_D-20261214-01.json（本裁决）"
+  ],
+
+  "redline_respected": ["未 regsvr32 / 未注册 / 未安装 / 未碰注册表 / 未进虚拟机；仅产出源码改动 + DLL + NSIS + 探针 + commit"],
+
+  "residual_risks": [
+    "静态探针无法替代真机鼠标点击时序：偶发不上屏的实际消失需爸爸装机后实测（多实例/切窗/WPS 场景各点选验证）",
+    "m_candPic 持有 context 引用直至下一次产生候选或 UninitTsf 释放；若某文档 context 长期不被卸载，引用多存活一个实例生命周期（不泄漏，Deactivate/析构必释放）",
+    "换文档未产生新候选就直接点旧候选：归属校验 candOwner==this 仍过，会写回产生候选的旧文档（语义正确——就是那批候选的来源），与原 CurrentContext 现取新焦点行为不同但更符合预期"
+  ],
+
+  "final_decision": {
+    "overall": "pass",
+    "completion_criteria": [
+      "根因链独立核实成立（ClickCandidate 唯一不传 pic）",
+      "修复落地且静态探针 15/15 PASS",
+      "27 verify FAIL 分布与 D-06 基线逐项相同，零新增",
+      "双架构 DLL 重编（x64 4262772B / i686 3586417B）",
+      "v2.0.4 五处同步、NSIS 重打 4119201 bytes（自带卸载）",
+      "单 commit 收口，hash 已报出"
+    ],
+    "note": "鼠标选词缺 context 修复完整落地：产生候选时记录回调 pic，点选用 m_candPic，消除 CurrentContext() 在点击瞬间现取焦点的失败路径；v2.0.4 重编 NSIS，红线未越"
+  }
+}
