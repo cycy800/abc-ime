@@ -490,9 +490,25 @@ std::string Engine::wordFull(const std::string& w, const std::vector<std::string
   }
   return s;
 }
+// S2 笔画容错编码（多变体）：strokes_ 的 value 可以是「主码,变体1,变体2,…」
+// （逗号分隔）。主码与每个变体都走**同一套**现有 sw() 前缀匹配（不新增/不
+// 放宽匹配算法，只是每个字挂多个前缀 key）。strokes_ 仍存整串逗号码，
+// 纯笔形遍历路径（pureStroke 的精确/bonus 判定按主码口径，行为不变）。
+// 单码行无逗号，循环只跑一次，行为与改造前完全一致（向后兼容）。
+static bool anyVariantHit(const std::string& keys, const std::string& code) {
+  size_t p = 0;
+  for (;;) {
+    const size_t q = keys.find(',', p);
+    const size_t e = (q == std::string::npos) ? keys.size() : q;
+    if (e > p && sw(keys.substr(p, e - p), code)) return true;
+    if (q == std::string::npos) break;
+    p = q + 1;
+  }
+  return false;
+}
 bool Engine::strokeHit(const std::string& ch, const std::string& code) const {
   auto f = strokes_.find(ch);
-  if (f != strokes_.end() && sw(f->second, code)) return true;
+  if (f != strokes_.end() && anyVariantHit(f->second, code)) return true;
   auto a = strokeAlias_.find(ch);
   if (a != strokeAlias_.end() && sw(a->second, code)) return true;
   return false;
@@ -2162,8 +2178,18 @@ std::vector<Candidate> Engine::pureStroke(const std::string& digits, const char*
   std::unordered_map<std::string, int> seen;
   const std::string prefix = hintPrefix ? hintPrefix : "u";
   for (const auto& kv : strokes_) {
-    bool hit = sw(kv.second, digits);
-    long long bonus = (kv.second == digits) ? 300 : 0;
+    // S2 多变体：主码与每个变体都走现有前缀匹配；变体串本身是「主码,变体…」（逗号
+    // 分隔），不能再对整串做 sw——只能对拆出的每个前缀 key 判 sw（anyVariantHit）。
+    // 精确 300 加成：输入码等于**任一**变体即视为精确码（主码与变体口径一致）。
+    bool hit = anyVariantHit(kv.second, digits);
+    // 精确 300 加成按**主码**口径（逗号前第一段）：变体是容错别名，精确度低于
+    // 主码，不给满加成；单码行无逗号，主码即整串，与改造前 (kv.second==digits) 一致。
+    long long bonus = 0;
+    {
+      const size_t q = kv.second.find(',');
+      const std::string mainKey = kv.second.substr(0, q);
+      if (mainKey == digits) bonus = 300;
+    }
     auto a = strokeAlias_.find(kv.first);
     if (a != strokeAlias_.end() && sw(a->second, digits)) {
       hit = true;

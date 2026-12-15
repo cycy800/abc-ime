@@ -1,4 +1,4 @@
-import io
+﻿import io
 
 p = "installer_local.nsi"
 with io.open(p, encoding="utf-8-sig") as f:
@@ -8,7 +8,7 @@ out = []
 for L in lines:
     if L.startswith("OutFile"):
         out.append(
-            'OutFile "D:\\WB-Portable\\workspace\\Claw\\2026-12-09-17-14-57\\abc-ime\\dist\\abc-ime-installer-v2.0.4.exe"'
+            'OutFile "D:\\WB-Portable\\workspace\\Claw\\2026-12-09-17-14-57\\abc-ime\\dist\\abc-ime-installer-v2.0.5.exe"'
         )
     else:
         out.append(L)
